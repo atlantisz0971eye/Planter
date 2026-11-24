@@ -155,29 +155,46 @@ void AForestWall::UpdateFog(float DeltaSeconds)
 		Fog->SetFogMaxOpacity(1.f);
 	}
 
-	double Wanted = FogCalm;
+	double SightCells = FogMaxSightCells;
 	double Tight = 1.0;
 	if (Space.bValid)
 	{
-		// How far the walker still is from the edge, straight outward.
 		FVector Location = FVector::ZeroVector;
 		if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
 		{
 			Location = Pawn->GetActorLocation();
 		}
-		const double Dx = Location.X / Forest::CellSize - Space.Cx;
-		const double Dy = Location.Y / Forest::CellSize - Space.Cy;
-		EdgeDistance = Space.WallAt(FMath::Atan2(Dy, Dx)) - FMath::Sqrt(Dx * Dx + Dy * Dy);
+		const double Px = Location.X / Forest::CellSize;
+		const double Py = Location.Y / Forest::CellSize;
+		const double Dx = Px - Space.Cx;
+		const double Dy = Py - Space.Cy;
 
-		// 0 in the open, 1 where the server stops you (0.3 cells inside the edge).
-		const double Near = 1.0 - FMath::Clamp((EdgeDistance - 0.3) / FMath::Max(0.5f, FogReachCells), 0.0, 1.0);
+		// How far the walker is from the edge: straight outward, or to the nearest stretch of it, whichever is less.
+		EdgeDistance = Space.WallAt(FMath::Atan2(Dy, Dx)) - FMath::Sqrt(Dx * Dx + Dy * Dy);
+		if (EdgeDistance > 0.0)
+		{
+			const int32 N = Space.R.Num();
+			for (int32 I = 0; I < N; ++I)
+			{
+				const double Theta = static_cast<double>(I) / N * UE_DOUBLE_TWO_PI;
+				const double Wx = Space.Cx + FMath::Cos(Theta) * Space.R[I] - Px;
+				const double Wy = Space.Cy + FMath::Sin(Theta) * Space.R[I] - Py;
+				EdgeDistance = FMath::Min(EdgeDistance, FMath::Sqrt(Wx * Wx + Wy * Wy));
+			}
+		}
+
 		Tight = FMath::Clamp((Space.REq - Space.Min) / 10.0, 0.0, 1.0);
 
-		Wanted = FogCalm
-			+ FogPressure * FMath::Clamp(Space.Pressure, 0.0, 1.0)
-			+ FogCollapse * FMath::Square(1.0 - Tight)
-			+ FogEdge * FMath::Pow(Near, static_cast<double>(FogEdgeExponent));
+		// The server stops the walker 0.3 cells inside the edge: sight reaches zero exactly there.
+		SightCells = FogSightShare * FMath::Max(0.0, EdgeDistance - 0.3);
+		SightCells *= 1.0 - FogPressure * FMath::Clamp(Space.Pressure, 0.0, 1.0);
+		SightCells *= 1.0 - FogCollapse * FMath::Square(1.0 - Tight);
 	}
+	SightCells = FMath::Clamp(SightCells, static_cast<double>(FogMinSightCells), static_cast<double>(FogMaxSightCells));
+
+	// Height fog thins light by exp(-density * 0.001 * cm). Things are gone at about three such lengths,
+	// so density = 3000 / (sight in cm).
+	const double Wanted = 3000.0 / (SightCells * Forest::CellSize);
 
 	if (!bFogStarted)
 	{

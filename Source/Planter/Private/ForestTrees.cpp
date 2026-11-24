@@ -9,6 +9,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "MeshDescription.h"
+#include "StaticMeshAttributes.h"
 
 namespace
 {
@@ -53,6 +55,106 @@ namespace
 		}
 	};
 
+	/**
+	 * A crooked, faceted column built at run time: a profile (height 0..1, radius 0..1) turned around an axis that
+	 * wanders. It fills the same box as the engine's basic shapes (100 cm tall, 100 cm across, pivot in the centre),
+	 * so a modelled mesh with that convention can replace it. Until real models exist, this is what keeps trunks
+	 * from looking like pencils.
+	 */
+	UStaticMesh* BuildLathe(UObject* Outer, FName Name, TConstArrayView<FVector2D> Profile, int32 Sides, int32 Seed, float Wobble, float Bend)
+	{
+		FMeshDescription Description;
+		FStaticMeshAttributes Attributes(Description);
+		Attributes.Register();
+		TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+		TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+		TVertexInstanceAttributesRef<FVector3f> Tangents = Attributes.GetVertexInstanceTangents();
+		TVertexInstanceAttributesRef<float> BinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+		const FPolygonGroupID Group = Description.CreatePolygonGroup();
+		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Bark");
+
+		FRandomStream Random(Seed);
+		const int32 Rings = Profile.Num();
+		TArray<FVertexID> Vertices;
+		TArray<FVector3f> Centres;
+		Vertices.Reserve(Rings * Sides);
+		for (int32 I = 0; I < Rings; ++I)
+		{
+			const float Height = static_cast<float>(Profile[I].X);
+			const float Radius = static_cast<float>(Profile[I].Y) * 50.f;
+			// The foot stays put; everything above it drifts.
+			const float Drift = I == 0 ? 0.f : Wobble;
+			const FVector3f Centre(
+				Bend * FMath::Sin(Height * UE_PI) * 50.f + Random.FRandRange(-Drift, Drift),
+				Random.FRandRange(-Drift, Drift),
+				(Height - 0.5f) * 100.f);
+			Centres.Add(Centre);
+			const float Twist = Random.FRand();
+			for (int32 S = 0; S < Sides; ++S)
+			{
+				const float Angle = (S + Twist) / Sides * UE_TWO_PI;
+				const float Lumpy = Radius * Random.FRandRange(0.85f, 1.15f);
+				const FVertexID Vertex = Description.CreateVertex();
+				Positions[Vertex] = Centre + FVector3f(FMath::Cos(Angle) * Lumpy, FMath::Sin(Angle) * Lumpy, 0.f);
+				Vertices.Add(Vertex);
+			}
+		}
+
+		const auto AddTriangle = [&](FVertexID A, FVertexID B, FVertexID C, const FVector3f& Outward)
+		{
+			const FVector3f Cross = FVector3f::CrossProduct(Positions[B] - Positions[A], Positions[C] - Positions[A]);
+			if (Cross.SizeSquared() < 1e-4f)
+			{
+				return; // the profile closes to a point here
+			}
+			// Unreal's front faces wind so that this cross product points into the surface.
+			if (FVector3f::DotProduct(Cross, Outward) > 0.f)
+			{
+				Swap(B, C);
+			}
+			// One normal per face: the facets are the look.
+			FVector3f Normal = Cross.GetSafeNormal();
+			if (FVector3f::DotProduct(Normal, Outward) < 0.f)
+			{
+				Normal = -Normal;
+			}
+			TArray<FVertexInstanceID> Corners;
+			for (const FVertexID Vertex : { A, B, C })
+			{
+				const FVertexInstanceID Corner = Description.CreateVertexInstance(Vertex);
+				Normals[Corner] = Normal;
+				Tangents[Corner] = FVector3f::CrossProduct(Normal, FVector3f(0.f, 0.f, 1.f)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f(1.f, 0.f, 0.f));
+				BinormalSigns[Corner] = 1.f;
+				Corners.Add(Corner);
+			}
+			Description.CreateTriangle(Group, Corners);
+		};
+
+		for (int32 I = 0; I + 1 < Rings; ++I)
+		{
+			for (int32 S = 0; S < Sides; ++S)
+			{
+				const FVertexID A = Vertices[I * Sides + S];
+				const FVertexID B = Vertices[I * Sides + (S + 1) % Sides];
+				const FVertexID C = Vertices[(I + 1) * Sides + S];
+				const FVertexID D = Vertices[(I + 1) * Sides + (S + 1) % Sides];
+				FVector3f Outward = (Positions[A] + Positions[B] + Positions[C] + Positions[D]) * 0.25f - (Centres[I] + Centres[I + 1]) * 0.5f;
+				Outward.Z = 0.f;
+				AddTriangle(A, B, D, Outward);
+				AddTriangle(A, D, C, Outward);
+			}
+		}
+
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer, Name, RF_Transient);
+		Mesh->GetStaticMaterials().Add(FStaticMaterial(nullptr, TEXT("Bark")));
+		UStaticMesh::FBuildMeshDescriptionsParams Params;
+		Params.bBuildSimpleCollision = false;
+		Params.bFastBuild = true;
+		const TArray<const FMeshDescription*> Descriptions = { &Description };
+		Mesh->BuildFromMeshDescriptions(Descriptions, Params);
+		return Mesh;
+	}
+
 	void SetUpInstances(UInstancedStaticMeshComponent* Component)
 	{
 		Component->SetMobility(EComponentMobility::Movable);
@@ -86,8 +188,6 @@ AForestTrees::AForestTrees()
 	BeyondTrunks->SetCastShadow(false);
 	BeyondLimbs->SetCastShadow(false);
 
-	TrunkMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
-	LimbMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cone.Cone")));
 	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestTree.M_ForestTree")));
 	BeyondMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
 }
@@ -96,8 +196,20 @@ void AForestTrees::BeginPlay()
 {
 	Super::BeginPlay();
 
-	UStaticMesh* Trunk = TrunkMesh.LoadSynchronous();
-	UStaticMesh* Limb = LimbMesh.LoadSynchronous();
+	UStaticMesh* Trunk = TrunkMesh.IsNull() ? nullptr : TrunkMesh.LoadSynchronous();
+	UStaticMesh* Limb = LimbMesh.IsNull() ? nullptr : LimbMesh.LoadSynchronous();
+	if (!Trunk)
+	{
+		// Flared at the root, thick through the body, narrowing toward the top (which the tip limb continues).
+		const FVector2D Profile[] = { {0.0, 1.0}, {0.04, 0.9}, {0.12, 0.8}, {0.3, 0.76}, {0.5, 0.7}, {0.7, 0.58}, {0.86, 0.44}, {1.0, 0.3} };
+		Trunk = BuildLathe(this, TEXT("GeneratedTrunk"), Profile, 7, 1871, 3.5f, 0.f);
+	}
+	if (!Limb)
+	{
+		// A crooked branch that ends in a point.
+		const FVector2D Profile[] = { {0.0, 1.0}, {0.2, 0.8}, {0.45, 0.62}, {0.7, 0.4}, {0.88, 0.22}, {1.0, 0.0} };
+		Limb = BuildLathe(this, TEXT("GeneratedLimb"), Profile, 5, 4409, 5.f, 0.22f);
+	}
 	Trunks->SetStaticMesh(Trunk);
 	BeyondTrunks->SetStaticMesh(Trunk);
 	Limbs->SetStaticMesh(Limb);
@@ -287,8 +399,10 @@ void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double
 
 	// --- slot 0: the trunk tapers to a point instead of ending in a flat cut
 	const double TipLength = CellSize * FMath::Lerp(0.6, 1.3, Random.Next()) * Rise * Alive;
+	// (The generated trunk is 0.3 of its width at the top.)
+	const double TipGirth = Width * 0.32;
 	OutLimbs[0] = TipLength > 1.0
-		? FTransform(UpRotation, Base + Up * (Height + TipLength * 0.5), FVector(Width / 100.0, Width / 100.0, TipLength / 100.0))
+		? FTransform(UpRotation, Base + Up * (Height + TipLength * 0.5 - 2.0), FVector(TipGirth / 100.0, TipGirth / 100.0, TipLength / 100.0))
 		: Hidden;
 
 	// --- side limbs: they open one after another once the trunk stands, and an older tree carries more of them

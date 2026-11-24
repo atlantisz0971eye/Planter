@@ -35,11 +35,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	int32 GetTreeCount() const { return Live.Num(); }
 
-	/** An upright column 100 cm tall and 100 cm across with its pivot in the centre (the engine cylinder). */
+	/**
+	 * Leave empty to use the trunk generated in code (a crooked, faceted column: plain cylinders looked like pencils).
+	 * A replacement must be upright, 100 cm tall and 100 cm across at the root, pivot in the centre.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UStaticMesh> TrunkMesh;
 
-	/** A spike 100 cm long along +Z, thick end at the bottom, pivot in the centre (the engine cone). */
+	/** Leave empty to use the generated branch. A replacement: 100 cm long along +Z, thick end at the bottom, pivot in the centre. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UStaticMesh> LimbMesh;
 
@@ -60,11 +63,11 @@ public:
 	 * (The server blocks the cell from the first moment; this is only how it looks.)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float GrowSeconds = 1.8f;
+	float GrowSeconds = 8.f;
 
 	/** Seconds a dead tree takes to droop, thin out and fall in on itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float WitherSeconds = 1.2f;
+	float WitherSeconds = 5.f;
 
 	/** Generations until a tree is fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -72,15 +75,15 @@ public:
 
 	/** How fast a tree eases toward the size its age calls for (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float AgeEaseSpeed = 1.5f;
+	float AgeEaseSpeed = 0.35f;
 
 	/** Trunk thickness in cells. Near 1, neighbouring trunks close into a wall with only slits between them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float TrunkWidthCells = 0.92f;
+	float TrunkWidthCells = 1.08f;
 
 	/** Trunk height in cells: newborn and fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D HeightCells = FVector2D(2.0, 5.0);
+	FVector2D HeightCells = FVector2D(2.6, 6.0);
 
 	/** Each tree's height varies by up to this fraction, so the treeline is ragged. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
@@ -96,11 +99,11 @@ public:
 
 	/** How much of the lineage hue survives (0 = grey). The forest is dark; only the hue tells the lineages apart. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
-	float ColorSaturation = 0.5f;
+	float ColorSaturation = 0.28f;
 
 	/** Overall darkness of the bark colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
-	float ColorBrightness = 0.3f;
+	float ColorBrightness = 0.2f;
 
 	/** Scenery trees are drawn this many cells around the walker, outside the edge of the space only. 0 turns them off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond", meta = (ClampMin = 0))

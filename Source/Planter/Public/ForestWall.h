@@ -41,36 +41,42 @@ public:
 
 	// ---------- fog ----------
 
-	/** Fog density in the open, with the space at ease. About 3 / density = metres until things are gone. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
-	float FogCalm = 1.3f;
+	/**
+	 * The one rule of the fog: you can see this share of the way to the edge, and no further.
+	 * So the edge itself, and whatever stands beyond it, is never in view; the mist closes in evenly with every
+	 * step toward it and is solid where the server stops you; and a smaller space is simply a foggier one.
+	 * (Height fog is the same in every direction. A version tried on 2026-11-24 kept the fog thin until 7 cells
+	 * from the edge: the trees beyond the edge showed first, then the fog slammed shut within two steps.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.05, ClampMax = 1))
+	float FogSightShare = 0.8f;
 
-	/** Added everywhere as the space presses in (server pressure 0..1). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
-	float FogPressure = 1.6f;
-
-	/** Added everywhere as the space nears collapse. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
-	float FogCollapse = 4.f;
-
-	/** Added at the very edge: here you cannot see your own light. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
-	float FogEdge = 90.f;
-
-	/** How many cells from the edge the mist begins to thicken. */
+	/** However wide the space, you never see further than this many cells. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.5))
-	float FogReachCells = 7.f;
+	float FogMaxSightCells = 12.f;
 
-	/** Shape of the thickening: higher keeps the path clear for longer and then closes fast. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.5))
-	float FogEdgeExponent = 2.6f;
+	/** At the edge itself sight shrinks to this: less than an arm's length. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.02))
+	float FogMinSightCells = 0.12f;
+
+	/** Share of sight lost at full pressure from the space (server pressure 0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0, ClampMax = 1))
+	float FogPressure = 0.2f;
+
+	/** Share of sight lost as the space comes to the point of collapse. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0, ClampMax = 1))
+	float FogCollapse = 0.5f;
 
 	/** How fast the fog follows (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
 	float FogEaseSpeed = 2.5f;
 
+	/**
+	 * A grey mist, lighter than the trees: they must read as dark shapes against it. With near-black fog
+	 * (tried first) dark trunks vanish into it a few steps away and the forest looks empty.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
-	FLinearColor FogColorCalm = FLinearColor(0.012f, 0.016f, 0.018f);
+	FLinearColor FogColorCalm = FLinearColor(0.036f, 0.044f, 0.048f);
 
 	/** The mist takes this tint as the space nears collapse. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
