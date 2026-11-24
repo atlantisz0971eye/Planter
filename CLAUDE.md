@@ -51,7 +51,7 @@
   - **雾必须比树亮**（`FogColorCalm` 0.036/0.044/0.048 的灰雾）：近黑的雾里暗色树干几步外就消失，森林看起来是空的。树靠剪影读出来。
   - **树干和枝条是运行时生成的网格**（`ForestTrees.cpp` 的 `BuildLathe`：多面、歪扭、根部外扩的车削体；用 `UStaticMesh::BuildFromMeshDescriptions`）。引擎的圆柱+圆锥试过，像一排铅笔。`TrunkMesh`/`LimbMesh` 留空就用生成的。三角形绕序：Unreal 的正面是 (B−A)×(C−A) 指向表面内侧。
   - 生长放慢：`GrowSeconds` 8、`WitherSeconds` 5、`AgeEaseSpeed` 0.35。副作用：新芽还很细的那几秒里整格已经挡人（服务器从出生起就算树）。
-  - **服务器改动**（`E:\Planter\forest` 不在任何 git 仓库里；原文件备份在 `forest/_orig-20261124/`）：
+  - **服务器改动**（`E:\Planter\forest` 是**另一个独立的 git 仓库**，2026-11-24 建立，本地、无远程；`412bd70` 是从 Mac 拷来的原样，`0f2e8e6` 是下面这些改动。`recordings/*.jsonl`、`.env`、macOS 的 `._*` 文件都被忽略。改服务器后在那边单独提交）：
     - `server.js`：森林每 `LIFE_EVERY`（默认 2，环境变量 `FOREST_LIFE_EVERY`）个 tick 才演化一代，约 1 秒一代；墙、AI、门仍是 0.5 秒一拍。
     - `sim/law.js`：秘密法则的底子从康威 B3/S23 换成“慢墙迷宫”：1–4 个邻居的树存活；直线树墙从末端向前爬（`creeps()`，只长进不碰到别的树的格子，所以墙之间总留一格缺口）；按密度调节的侵蚀把总量稳在 ~25%（`regulate()`，服务器每代调用）。`period` 20→10、`warmup` 120→60（代变慢了，保持实际时间不变）。原来的 crowd / fertility 杠杆还在，叠加在新底子上。
     - `sim/life.js`：`step()` 里多了一个可选的 `law.creeps` 钩子。
@@ -94,7 +94,7 @@
 | 项目 | 状态 / 位置 |
 |---|---|
 | 项目 | `E:\Planter\Planter\Planter.uproject`，**C++ 项目**，模块名 `Planter`（`Source/Planter/`）。类和资产见“游戏：设计来源和 UE 端结构” |
-| 心智服务器 | `E:\Planter\forest\`（**不在这个 git 仓库里**，`E:\Planter` 本身不是仓库）。Node.js 26.13.1 已于 2026-11-24 用 winget 装好（`C:\Program Files\nodejs\node.exe`；旧的终端/会话里 PATH 可能还没刷新，用完整路径）。这台机器没有 Python。服务器的 `.env` 里有 DeepSeek 密钥，有人行走时会真的调用 DeepSeek |
+| 心智服务器 | `E:\Planter\forest\`（**自己的 git 仓库**，和本仓库分开；`E:\Planter` 本身不是仓库）。Node.js 26.13.1 已于 2026-11-24 用 winget 装好（`C:\Program Files\nodejs\node.exe`；旧的终端/会话里 PATH 可能还没刷新，用完整路径）。这台机器没有 Python。服务器的 `.env` 里有 DeepSeek 密钥，有人行走时会真的调用 DeepSeek |
 | 引擎 | UE 5.8，Launcher 安装版，`E:\Unreal_Engine\UE_5.8` |
 | C++ 工具链 | Visual Studio Community 2026（18.12.1），工作负载：Game development with C++、Desktop development with C++、.NET desktop development；Windows SDK 10.0.22621；Clang 22.1.3 |
 | Blender | Blender 5.3，MCP 插件 `blender_mcp.py` 已安装 |
