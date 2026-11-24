@@ -166,8 +166,61 @@ void AForestWalker::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+void AForestWalker::EnterRoom(const FVector& Origin, const FVector2D& Start, double YawDegrees, const FVector2D& HalfSize)
+{
+	bInRoom = true;
+	RoomOrigin = Origin;
+	RoomHalf = HalfSize / Forest::CellSize;
+	X = Start.X / Forest::CellSize;
+	Y = Start.Y / Forest::CellSize;
+	Heading = FMath::DegreesToRadians(YawDegrees);
+	bStuck = false;
+	bAtWall = false;
+	Trip = 0.0;
+	Wade = 0.0;
+	if (AController* MyController = GetController())
+	{
+		MyController->SetControlRotation(FRotator(0.0, YawDegrees, 0.0));
+	}
+	// The camera arrives settled, as at the start of a forest.
+	CameraYaw = YawDegrees;
+	CameraPitch = 0.0;
+	CameraYawSpeed = 0.0;
+	CameraPitchSpeed = 0.0;
+	LastCameraX = X;
+	LastCameraY = Y;
+	SyncActor();
+}
+
+void AForestWalker::WalkRoom(APlayerController* Player, double DeltaSeconds)
+{
+	const double Yaw = Player ? FMath::DegreesToRadians(Player->GetControlRotation().Yaw) : Heading;
+	Heading = Yaw;
+	double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0);
+	double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0);
+	if (Player)
+	{
+		Forward += (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::Up)) ? 1.0 : 0.0;
+		Forward -= (Player->IsInputKeyDown(EKeys::S) || Player->IsInputKeyDown(EKeys::Down)) ? 1.0 : 0.0;
+		Right += Player->IsInputKeyDown(EKeys::D) ? 1.0 : 0.0;
+		Right -= Player->IsInputKeyDown(EKeys::A) ? 1.0 : 0.0;
+	}
+	double Dx = FMath::Cos(Yaw) * Forward - FMath::Sin(Yaw) * Right;
+	double Dy = FMath::Sin(Yaw) * Forward + FMath::Cos(Yaw) * Right;
+	const double Length = FMath::Sqrt(Dx * Dx + Dy * Dy);
+	if (Length > UE_DOUBLE_SMALL_NUMBER)
+	{
+		const double Pace = RoomWalkSpeed / Forest::CellSize * DeltaSeconds / Length;
+		// Four walls, and nothing else in the way.
+		X = FMath::Clamp(X + Dx * Pace, -RoomHalf.X, RoomHalf.X);
+		Y = FMath::Clamp(Y + Dy * Pace, -RoomHalf.Y, RoomHalf.Y);
+	}
+}
+
 void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 {
+	bInRoom = false;
+	Trail.Reset();
 	X = Snapshot.Player.X;
 	Y = Snapshot.Player.Y;
 	Heading = Snapshot.Player.H;
@@ -441,7 +494,8 @@ AForestTrees* AForestWalker::FindTrees()
 void AForestWalker::SyncActor()
 {
 	// The server's world is flat; the ground it is drawn on is not. The body rides the ground.
-	SetActorLocation(Forest::OnGround(X, Y));
+	// (In the room beyond the door, X and Y are cells from the middle of its floor, and the floor is level.)
+	SetActorLocation(bInRoom ? RoomOrigin + Forest::ToWorld(X, Y) : Forest::OnGround(X, Y));
 }
 
 bool AForestWalker::IsBlocked(const UForestLink& Link, double AtX, double AtY) const
@@ -594,6 +648,21 @@ void AForestWalker::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UForestLink* Link = GetLink(this);
+	if (bInRoom)
+	{
+		APlayerController* RoomPlayer = Cast<APlayerController>(GetController());
+		Look(RoomPlayer, DeltaSeconds);
+		WalkRoom(RoomPlayer, FMath::Min(0.1, static_cast<double>(DeltaSeconds)));
+		// The walk is over and the server ignores poses. R still asks for a new forest.
+		if (Link && Link->IsPlayer() && Link->IsLive() && RoomPlayer && RoomPlayer->WasInputKeyJustPressed(EKeys::R))
+		{
+			Link->SendReset();
+		}
+		SyncActor();
+		UpdateCamera(DeltaSeconds);
+		DriveDevice(DeltaSeconds);
+		return;
+	}
 	if (!Link || !bHasWorld)
 	{
 		UpdateCamera(DeltaSeconds);
@@ -627,6 +696,15 @@ void AForestWalker::Tick(float DeltaSeconds)
 	else
 	{
 		Follow(Step);
+	}
+
+	// Where they have been: half a cell at a time.
+	if (Trail.Num() == 0 || FVector2D::DistSquared(Trail.Last(), FVector2D(X, Y)) > 0.25)
+	{
+		if (Trail.Num() < 12000)
+		{
+			Trail.Add(FVector2D(X, Y));
+		}
 	}
 
 	SyncActor();

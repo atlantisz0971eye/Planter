@@ -209,6 +209,15 @@ namespace
 		Out.MindD = Num(Mind, TEXT("D"));
 		Out.MindFrus = Num(Mind, TEXT("frus"));
 
+		for (const TSharedPtr<FJsonValue>& Value : List(Obj, TEXT("epilogue")))
+		{
+			FString Line;
+			if (Value.IsValid() && Value->TryGetString(Line) && !Line.IsEmpty())
+			{
+				Out.Epilogue.Add(Line);
+			}
+		}
+
 		if (const TSharedPtr<FJsonObject> Law = Child(Obj, TEXT("law")))
 		{
 			Out.bHasLaw = true;
@@ -443,6 +452,7 @@ void UForestLink::Dispatch(const FString& Text)
 		Mind.D = Num(Msg, TEXT("D"));
 		Mind.Danger = Num(Msg, TEXT("danger"));
 		Mind.Mode = Str(Msg, TEXT("mode"));
+		Mind.Nodes = FMath::RoundToInt32(Num(Msg, TEXT("nodes")));
 		Gen = Mind.Gen;
 		OnMind.Broadcast(Mind);
 	}
@@ -505,6 +515,20 @@ void UForestLink::Dispatch(const FString& Text)
 		bOver = true;
 		UE_LOG(LogForest, Log, TEXT("over: %s at gen %d after %d s"), *Over.Reason, Over.Gen, Over.Seconds);
 		OnOver.Broadcast(Over);
+	}
+	else if (Type == TEXT("epilogue"))
+	{
+		TArray<FString> Lines;
+		for (const TSharedPtr<FJsonValue>& Value : List(Msg, TEXT("lines")))
+		{
+			FString Line;
+			if (Value.IsValid() && Value->TryGetString(Line) && !Line.IsEmpty())
+			{
+				Lines.Add(Line);
+			}
+		}
+		UE_LOG(LogForest, Log, TEXT("epilogue: %d lines"), Lines.Num());
+		OnEpilogue.Broadcast(Lines);
 	}
 	else if (Type == TEXT("species"))
 	{

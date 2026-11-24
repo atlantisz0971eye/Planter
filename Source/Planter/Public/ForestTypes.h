@@ -109,6 +109,8 @@ struct FForestMind
 	double D = 0.0;
 	double Danger = 0.0;
 	FString Mode;
+	/** How many concepts her web holds now. Her body beyond the door is as full as this. */
+	int32 Nodes = 0;
 };
 
 struct FForestPlayerPose
@@ -148,6 +150,9 @@ struct FForestOver
 	double MindA = 0.0;
 	double MindD = 0.0;
 	double MindFrus = 0.0;
+
+	/** What Yasmine says beyond the door, once the server has it (it comes a few seconds after the walk ends). */
+	TArray<FString> Epilogue;
 
 	/** Only present when the walk ended at the door. */
 	bool bHasLaw = false;

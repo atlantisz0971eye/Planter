@@ -856,6 +856,77 @@ void AForestTrees::RebuildBeyond()
 	}
 }
 
+int32 AForestTrees::Hang(const FVector& Ceiling, double Scale, const FVector& Centre)
+{
+	if (Hung.Num() == 0)
+	{
+		// The same three meshes as the scenery beyond the edge, and its plain dark materials: seen from below,
+		// against a lit ceiling, they are shapes more than surfaces.
+		for (UInstancedStaticMeshComponent* Like : { BeyondTrunks.Get(), BeyondLimbs.Get(), BeyondNeedles.Get() })
+		{
+			UInstancedStaticMeshComponent* Component = NewObject<UInstancedStaticMeshComponent>(this);
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetCanEverAffectNavigation(false);
+			Component->SetStaticMesh(Like->GetStaticMesh());
+			Component->SetNumCustomDataFloats(Like->NumCustomDataFloats);
+			Component->SetupAttachment(Trunks);
+			Component->RegisterComponent();
+			Component->SetMaterial(0, Like->GetMaterial(0));
+			Hung.Add(Component);
+		}
+	}
+	Unhang();
+
+	// A tree in the forest becomes a tree on the ceiling: moved so Centre is the origin, shrunk, turned over.
+	const FTransform ToOrigin(FQuat::Identity, -Centre, FVector::OneVector);
+	const FTransform Over(FQuat(FVector::ForwardVector, UE_DOUBLE_PI), Ceiling, FVector(Scale));
+	TArray<FTransform> TrunkTransforms;
+	TArray<FTransform> LimbTransforms;
+	TArray<FTransform> BoughTransforms;
+	FShape Look;
+	for (const TPair<FIntPoint, int32>& Pair : Live)
+	{
+		Shape(Pair.Key, SizeForAge(Trees[Pair.Value].Born), 1.0, 0.0, Look);
+		TrunkTransforms.Add(Look.Trunk * ToOrigin * Over);
+		for (int32 J = 0; J < LimbsPerTree; ++J)
+		{
+			if (!Look.Limbs[J].GetScale3D().IsNearlyZero())
+			{
+				LimbTransforms.Add(Look.Limbs[J] * ToOrigin * Over);
+			}
+			if (!Look.Boughs[J].GetScale3D().IsNearlyZero())
+			{
+				BoughTransforms.Add(Look.Boughs[J] * ToOrigin * Over);
+			}
+		}
+	}
+	if (TrunkTransforms.Num() > 0)
+	{
+		Hung[0]->AddInstances(TrunkTransforms, false, true);
+	}
+	if (LimbTransforms.Num() > 0)
+	{
+		Hung[1]->AddInstances(LimbTransforms, false, true);
+	}
+	if (BoughTransforms.Num() > 0)
+	{
+		Hung[2]->AddInstances(BoughTransforms, false, true);
+	}
+	return TrunkTransforms.Num();
+}
+
+void AForestTrees::Unhang()
+{
+	for (UInstancedStaticMeshComponent* Component : Hung)
+	{
+		if (Component)
+		{
+			Component->ClearInstances();
+		}
+	}
+}
+
 void AForestTrees::HandleSnapshot(const FForestSnapshot& Snapshot)
 {
 	const double Now = GetWorld()->GetTimeSeconds();

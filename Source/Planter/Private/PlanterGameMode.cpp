@@ -5,6 +5,7 @@
 #include "EngineUtils.h"
 #include "ForestDoor.h"
 #include "ForestEndScreen.h"
+#include "ForestEnding.h"
 #include "ForestGround.h"
 #include "ForestLink.h"
 #include "ForestTrees.h"
@@ -53,6 +54,7 @@ void APlanterGameMode::BeginPlay()
 	SpawnUnlessPresent<AForestTrees>(World, TreesClass);
 	SpawnUnlessPresent<AForestWall>(World, WallClass);
 	SpawnUnlessPresent<AForestDoor>(World, DoorClass);
+	SpawnUnlessPresent<AForestEnding>(World, AForestEnding::StaticClass());
 
 	EndScreen = CreateWidget<UForestEndScreen>(World, EndScreenClass ? *EndScreenClass : UForestEndScreen::StaticClass());
 	if (EndScreen)

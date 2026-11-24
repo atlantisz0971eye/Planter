@@ -179,6 +179,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond")
 	FLinearColor BeyondColor = FLinearColor(0.02f, 0.022f, 0.02f);
 
+	/**
+	 * Hangs a small copy of every tree that is alive right now upside down from a ceiling (the room beyond the
+	 * door). Ceiling is the point they hang from; Scale is the size of the copies against the real trees; Centre is
+	 * the place in the forest (cm) that hangs from that point. Returns how many trees were hung.
+	 */
+	int32 Hang(const FVector& Ceiling, double Scale, const FVector& Centre);
+
+	/** Takes them down again. */
+	void Unhang();
+
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
 	TObjectPtr<UInstancedStaticMeshComponent> Trunks;
@@ -264,6 +274,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BeyondNeedleMID;
+
+	/** The copies hung in the room beyond the door: trunks, limbs, needles. Made the first time they are needed. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Hung;
 
 	/** One per entry of Brush, with that mesh's bounds alongside. */
 	UPROPERTY(Transient)

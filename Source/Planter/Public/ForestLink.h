@@ -76,6 +76,8 @@ public:
 	TMulticastDelegate<void(const FForestDoor&)> OnDoor;
 	TMulticastDelegate<void(const FForestMind&)> OnMind;
 	TMulticastDelegate<void(const FForestOver&)> OnOver;
+	/** What Yasmine says beyond the door: a few short lines, once, some seconds after OnOver. */
+	TMulticastDelegate<void(const TArray<FString>&)> OnEpilogue;
 	TMulticastDelegate<void(const FForestPlayerPose&)> OnPlayer;
 	TMulticastDelegate<void(int32 /*Id*/, float /*Hue*/)> OnSpecies;
 	TMulticastDelegate<void(int32 /*Id*/)> OnForget;

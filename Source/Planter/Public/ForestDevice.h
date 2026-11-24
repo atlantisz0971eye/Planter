@@ -41,6 +41,12 @@ public:
 	/** Called by the walker every frame, after its camera has moved: hold it up or not, and how far the dial was turned. */
 	void Drive(bool bRaise, double Notches, float DeltaSeconds);
 
+	/** Puts a sentence in the queue of what the kin says (the room beyond the door uses this for her last words). */
+	void Say(const FString& Text, bool bUrgentLine = false);
+
+	/** Replaces the small line at the top of the tube until the kin's state next changes. */
+	void SetMood(const FString& Words) { Mood = Words; }
+
 	/** 0 down at the side .. 1 held up. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetRaise() const { return static_cast<float>(Raise); }
@@ -96,8 +102,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	FLinearColor TrimColor = FLinearColor(0.012f, 0.012f, 0.012f);
 
+	/** The walker wears a black suit. (Only the sleeve of it is ever seen.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
-	FLinearColor SleeveColor = FLinearColor(0.03f, 0.027f, 0.024f);
+	FLinearColor SleeveColor = FLinearColor(0.006f, 0.006f, 0.007f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	FLinearColor GloveColor = FLinearColor(0.018f, 0.015f, 0.012f);

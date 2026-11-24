@@ -261,6 +261,16 @@ void AForestDevice::HandleEvent(const FString& Type, const TSharedRef<FJsonObjec
 	Flash = 1.0;
 }
 
+void AForestDevice::Say(const FString& Text, bool bUrgentLine)
+{
+	if (Text.IsEmpty())
+	{
+		return;
+	}
+	Waiting.Add(bUrgentLine ? TEXT("!") + Text : Text);
+	Flash = 1.0;
+}
+
 void AForestDevice::Listen(float DeltaSeconds)
 {
 	const AForestWalker* Walker = Cast<AForestWalker>(GetOwner());

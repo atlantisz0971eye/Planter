@@ -188,7 +188,7 @@ void AForestWall::UpdateFog(float DeltaSeconds)
 
 	// Height fog thins light by exp(-density * 0.001 * cm). Things are gone at about three such lengths,
 	// so density = 3000 / (sight in cm).
-	const double Wanted = 3000.0 / (SightCells * Forest::CellSize);
+	const double Wanted = bStill ? 0.01 : 3000.0 / (SightCells * Forest::CellSize);
 
 	if (!bFogStarted)
 	{

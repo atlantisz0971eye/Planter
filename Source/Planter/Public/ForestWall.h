@@ -35,6 +35,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetEdgeDistance() const { return static_cast<float>(EdgeDistance); }
 
+	/** The room beyond the door has no mist in it. While this is set the fog thins to almost nothing. */
+	void SetStill(bool bInStill) { bStill = bInStill; }
+
 	/** The fog density being applied right now. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetFogDensity() const { return static_cast<float>(ShownDensity); }
@@ -152,4 +155,5 @@ private:
 	double EdgeDistance = 0.0;
 	double ShownDensity = 0.0;
 	bool bFogStarted = false;
+	bool bStill = false;
 };

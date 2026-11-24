@@ -237,7 +237,9 @@ void UForestEndScreen::HandleOver(const FForestOver& Over)
 	{
 		return;
 	}
-	if (!Over.bValid)
+	// The walk that ends at the door does not end on a card: beyond the door is a room, and Yasmine (AForestEnding).
+	// (So the law is no longer read out there. It is still in the message; nothing shows it for now.)
+	if (!Over.bValid || Over.Reason == TEXT("door"))
 	{
 		Card->SetVisibility(ESlateVisibility::Collapsed);
 		return;

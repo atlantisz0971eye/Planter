@@ -181,6 +181,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float AutoTune = 0.f;
 
+	// ---------- the room beyond the door ----------
+
+	/**
+	 * Takes the walker out of the forest and into a room: Origin is the middle of its floor (world, cm), Start
+	 * where they stand (cm from that middle), HalfSize how far from the middle they may go each way. From then
+	 * on they walk the room, slowly, and nothing is sent to the server. A new forest takes them back.
+	 */
+	void EnterRoom(const FVector& Origin, const FVector2D& Start, double YawDegrees, const FVector2D& HalfSize);
+
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	bool IsInRoom() const { return bInRoom; }
+
+	/** Walking pace in the room, cm a second: there is nowhere to hurry to. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float RoomWalkSpeed = 130.f;
+
+	/** Every place the walker has been in this forest, in cells, half a cell apart: the yarn on the ceiling is laid along it. */
+	const TArray<FVector2D>& GetTrail() const { return Trail; }
+
+	AForestDevice* GetDevice() const { return Device; }
+
 	/** Which way the body faces, in radians: the server's atan2(dy, dx). */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetHeading() const { return static_cast<float>(Heading); }
@@ -246,12 +267,18 @@ private:
 	void SyncActor();
 	void UpdateCamera(float DeltaSeconds);
 	void UpdateWarp(float DeltaSeconds);
+	void WalkRoom(APlayerController* Player, double DeltaSeconds);
 	double PaceNow();
 	void FeelStones();
 	void DriveDevice(float DeltaSeconds);
 
 	UPROPERTY(Transient)
 	TObjectPtr<AForestDevice> Device;
+
+	bool bInRoom = false;
+	FVector RoomOrigin = FVector::ZeroVector;
+	FVector2D RoomHalf = FVector2D::ZeroVector;
+	TArray<FVector2D> Trail;
 
 	TWeakObjectPtr<AForestGround> Ground;
 	/** The large stones the body is over right now, so each trips at most once per crossing. */
