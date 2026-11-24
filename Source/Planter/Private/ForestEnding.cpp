@@ -53,6 +53,13 @@ AForestEnding::AForestEnding()
 	Yarn->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Yarn->SetCanEverAffectNavigation(false);
 
+	Mist = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Mist"));
+	Mist->SetupAttachment(Room);
+	Mist->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Mist->SetCanEverAffectNavigation(false);
+	Mist->SetCastShadow(false);
+	MistMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_CeilingMist.M_CeilingMist")));
+
 	Bulb = CreateDefaultSubobject<UPointLightComponent>(TEXT("Bulb"));
 	Bulb->SetupAttachment(Room);
 	Bulb->bUseInverseSquaredFalloff = false;
@@ -254,6 +261,7 @@ void AForestEnding::Open()
 		Hung = Trees->Hang(Floor + FVector(0.0, 0.0, RoomSize.Z - 0.5), CmPerCell / Forest::CellSize, Forest::ToWorld(Centre.X, Centre.Y));
 	}
 	LayYarn(Walker->GetTrail(), Centre, CmPerCell);
+	LayMist(Space, CmPerCell);
 
 	if (AForestWall* Wall = FindOne<AForestWall>(World))
 	{
@@ -274,9 +282,13 @@ void AForestEnding::Open()
 		Yasmine->Arrive(Concepts);
 	}
 	Walker->EnterRoom(Floor, FVector2D(-RoomSize.X * 0.5 + Standing.Y, 0.0), 0.0, FVector2D(RoomSize.X * 0.5 - 45.0, RoomSize.Y * 0.5 - 45.0));
+	// They stand where they arrived until she has gathered and been read.
+	Walker->SetHeld(true);
+	bHolding = true;
 	if (AForestDevice* Device = Walker->GetDevice())
 	{
 		Device->SetMood(TEXT("YASMINE"));
+		Device->SetQuiet(true);
 	}
 	UE_LOG(LogForest, Log, TEXT("The room beyond the door: %d trees hung, %d steps of yarn, %.1f cm to a cell"), Hung, Walker->GetTrail().Num(), CmPerCell);
 }
@@ -290,9 +302,19 @@ void AForestEnding::Close()
 		return;
 	}
 	bOpen = false;
+	bHolding = false;
 	SetActorHiddenInGame(true);
 	Bulb->SetIntensity(0.f);
 	Yarn->ClearAllMeshSections();
+	Mist->ClearAllMeshSections();
+	if (const AForestWalker* Walker = Cast<AForestWalker>(UGameplayStatics::GetPlayerPawn(this, 0)))
+	{
+		if (AForestDevice* Device = Walker->GetDevice())
+		{
+			Device->StopReading();
+			Device->SetQuiet(false);
+		}
+	}
 	if (UWorld* World = GetWorld())
 	{
 		if (AForestTrees* Trees = FindOne<AForestTrees>(World))
@@ -375,11 +397,98 @@ void AForestEnding::Speak()
 	{
 		return;
 	}
+	// Her lines, a few to a page, with a gap between them.
+	TArray<FString> Pages;
+	FString Page;
+	int32 Rows = 0;
 	for (const FString& Line : Words)
 	{
-		Device->Say(Line);
+		const int32 Need = Line.Len() / 16 + 2;
+		if (!Page.IsEmpty() && Rows + Need > 9)
+		{
+			Pages.Add(Page);
+			Page.Reset();
+			Rows = 0;
+		}
+		Page += (Page.IsEmpty() ? TEXT("") : TEXT("\n\n")) + Line;
+		Rows += Need;
 	}
+	if (!Page.IsEmpty())
+	{
+		Pages.Add(Page);
+	}
+	Device->Read(TEXT("YASMINE"), Pages);
 	bSpoken = true;
+}
+
+void AForestEnding::LayMist(const FForestSpace* Space, double CmPerCell)
+{
+	Mist->ClearAllMeshSections();
+	UMaterialInterface* Material = MistMaterial.IsNull() ? nullptr : MistMaterial.LoadSynchronous();
+	if (!Material || MistLayers <= 0 || CmPerCell <= 0.0)
+	{
+		return;
+	}
+	const bool bShape = Space && Space->bValid && Space->R.Num() > 0;
+	// The space starts 16 cells across the radius and is lost at 3: the nearer to lost, the more mist everywhere.
+	const double Closed = bShape ? FMath::Clamp(1.0 - (Space->REq - 3.0) / 13.0, 0.0, 1.0) : 0.3;
+	const int32 AcrossX = 40;
+	const int32 AcrossY = 32;
+	const double HalfX = RoomSize.X * 0.5 - 1.0;
+	const double HalfY = RoomSize.Y * 0.5 - 1.0;
+
+	TArray<FVector> Points;
+	TArray<int32> Triangles;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	for (int32 Layer = 0; Layer < MistLayers; ++Layer)
+	{
+		const double Drop = FMath::Lerp(MistDepth.X, MistDepth.Y, MistLayers > 1 ? static_cast<double>(Layer) / (MistLayers - 1) : 0.0);
+		const int32 First = Points.Num();
+		for (int32 IY = 0; IY <= AcrossY; ++IY)
+		{
+			for (int32 IX = 0; IX <= AcrossX; ++IX)
+			{
+				const double PX = FMath::Lerp(-HalfX, HalfX, static_cast<double>(IX) / AcrossX);
+				const double PY = FMath::Lerp(-HalfY, HalfY, static_cast<double>(IY) / AcrossY);
+				// How far out toward the edge of the space this point hangs (the forest was turned over: its y is the other way).
+				double Share = 1.2;
+				if (bShape)
+				{
+					const FVector2D Off(PX / CmPerCell, -PY / CmPerCell);
+					const double Edge = Space->WallAt(FMath::Atan2(Off.Y, Off.X));
+					Share = Edge > 0.1 ? Off.Size() / Edge : 1.2;
+				}
+				const double Thick = FMath::SmoothStep(0.45, 1.05, Share);
+				const double Alpha = FMath::Lerp(MistThickness.X, MistThickness.Y, Thick) * FMath::Lerp(0.6, 1.5, Closed);
+				Points.Add(FVector(PX, PY, RoomSize.Z - Drop));
+				Normals.Add(FVector(0.0, 0.0, -1.0));
+				UVs.Add(FVector2D(static_cast<double>(IX) / AcrossX, static_cast<double>(IY) / AcrossY));
+				Colors.Add(FLinearColor(1.f, 1.f, 1.f, static_cast<float>(FMath::Clamp(Alpha, 0.0, 1.0))));
+			}
+		}
+		for (int32 IY = 0; IY < AcrossY; ++IY)
+		{
+			for (int32 IX = 0; IX < AcrossX; ++IX)
+			{
+				const int32 A = First + IY * (AcrossX + 1) + IX;
+				const int32 B = A + 1;
+				const int32 C = A + AcrossX + 1;
+				const int32 D = C + 1;
+				Triangles.Append({ A, C, B, B, C, D });
+			}
+		}
+	}
+	Mist->CreateMeshSection_LinearColor(0, Points, Triangles, Normals, UVs, Colors, TArray<FProcMeshTangent>(), false);
+	if (!MistMID)
+	{
+		MistMID = UMaterialInstanceDynamic::Create(Material, this);
+	}
+	MistMID->SetVectorParameterValue(TEXT("Color"), MistColor);
+	MistMID->SetScalarParameterValue(TEXT("Opacity"), 1.f);
+	Mist->SetMaterial(0, MistMID);
+	UE_LOG(LogForest, Log, TEXT("Mist under the ceiling: %d sheets, the space was %.0f%% closed"), MistLayers, Closed * 100.0);
 }
 
 void AForestEnding::Tick(float DeltaSeconds)
@@ -390,9 +499,29 @@ void AForestEnding::Tick(float DeltaSeconds)
 	{
 		Open();
 	}
-	// She speaks once she has gathered, or as soon after that as the server has her words.
-	if (bOpen && !bSpoken && Words.Num() > 0 && GetWorld()->GetTimeSeconds() - OpenedAt >= SpeakAfter)
+	if (!bOpen)
+	{
+		return;
+	}
+	// She speaks once she has gathered, or as soon after that as the server has her words: the device is lifted
+	// for the walker and what she says is read from it.
+	const double Since = GetWorld()->GetTimeSeconds() - OpenedAt;
+	if (!bSpoken && Words.Num() > 0 && Since >= SpeakAfter)
 	{
 		Speak();
+	}
+	// Then the room is theirs to walk. (If her words never come, nobody is kept standing for ever.)
+	if (bHolding)
+	{
+		AForestWalker* Walker = Cast<AForestWalker>(UGameplayStatics::GetPlayerPawn(this, 0));
+		const AForestDevice* Device = Walker ? Walker->GetDevice() : nullptr;
+		if (!Walker || (bSpoken && (!Device || !Device->IsReading())) || (!bSpoken && Since > SpeakAfter + 20.0))
+		{
+			if (Walker)
+			{
+				Walker->SetHeld(false);
+			}
+			bHolding = false;
+		}
 	}
 }

@@ -189,13 +189,15 @@ public:
 	// when he looks up) but it is in the shadow. The parts are separate meshes (/Game/Forest/Body), stiff, moved
 	// here: the legs swing and bend with the same step that bobs the camera, and at the forest's pace (which is a
 	// run) the elbows come up, so that the gloves just reach the bottom of the picture at the top of each swing.
+	// The arms are not set, they are led: each follows what it should be doing on a spring, so it lags, overshoots
+	// and settles. A stumble throws them out. A tree that stops the walker may get a hand put against it.
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
 	bool bShowBody = true;
 
 	/** Where the body stands against the camera's post (cm; X ahead): back, so the chest is just behind the lens. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
-	FVector BodyOffset = FVector(-22.0, 0.0, 0.0);
+	FVector BodyOffset = FVector(-25.0, 0.0, 0.0);
 
 	/** Degrees: how far a thigh swings each way, how far a knee bends as the leg comes through, how far an arm swings. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
@@ -209,6 +211,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0, ClampMax = 110))
 	float ArmBend = 40.f;
 
+	/** Degrees the shoulders turn against the hips with each step. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	float TorsoTwist = 6.f;
+
+	/** The spring the arms hang on: how hard it pulls, and how quickly the swing dies (lower = looser, longer). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FVector2D ArmSpring = FVector2D(110.0, 13.0);
+
+	/** Each time a tree stops the walker, the chance that the right hand goes out and rests on its trunk. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0, ClampMax = 1))
+	float BraceChance = 0.6f;
+
+	/** The hand stays at least X seconds, and at most Y. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FVector2D BraceSeconds = FVector2D(0.7, 4.0);
+
+	/** A trunk further than this from the shoulder (cm) is out of reach, and is left alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 20))
+	float BraceReach = 76.f;
+
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	bool IsBracing() const { return bBracing; }
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
 	FLinearColor SuitColor = FLinearColor(0.006f, 0.006f, 0.007f);
 
@@ -217,6 +242,28 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
 	FLinearColor SkinColor = FLinearColor(0.42f, 0.28f, 0.22f);
+
+	// ---------- being told ----------
+	// Before the first walk the device is lifted for the walker and held close, and says what there is to know,
+	// a page at a time (left mouse button, Space or Enter turns the page). Nothing moves until it has been read:
+	// the server is asked to wait, and starts the walk when the last page is turned.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
+	bool bBrief = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
+	FString BriefingTitle = TEXT("BEFORE YOU WALK");
+
+	/** One entry is one page: at most nine lines of twenty letters (AForestDevice::ReadLetters). A line break is kept. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
+	TArray<FString> Briefing;
+
+	/** Testing aid: turns a page by itself every so many seconds (0 = never). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	float AutoRead = 0.f;
+
+	/** Stand where you are (the room beyond the door holds the walker until Yasmine has been read). Looking is free. */
+	void SetHeld(bool bInHeld) { bHeld = bInHeld; }
 
 	// ---------- the room beyond the door ----------
 
@@ -306,14 +353,38 @@ private:
 	void UpdateWarp(float DeltaSeconds);
 	void WalkRoom(APlayerController* Player, double DeltaSeconds);
 	void BuildBody();
-	void UpdateBody(double BodyYaw);
+	void UpdateBody(double BodyYaw, float DeltaSeconds);
+	void FeelTrees(double DeltaSeconds);
+	bool Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds);
 
 	UPROPERTY(Transient)
 	TObjectPtr<USceneComponent> BodyRoot;
 
-	/** Torso, head, right upper arm, left upper arm, right thigh, left thigh, right shin, left shin, right forearm, left forearm. */
+	/** Torso, head, right upper arm, left upper arm, right thigh, left thigh, right shin, left shin, right forearm, left forearm, right hand, left hand. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
+
+	/** Each arm (right, left): degrees forward, out from the body, turned in, and bent at the elbow; and how fast each is changing. */
+	double ArmPose[2][4] = { { 0.0, 4.0, 6.0, 8.0 }, { 0.0, 4.0, 6.0, 8.0 } };
+	double ArmSpeed[2][4] = { { 0.0, 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0, 0.0 } };
+	/** How far through a stumble's lurch the body is, 0..1 (set by the camera, which lurches with it). */
+	double LurchNow = 0.0;
+
+	// a hand on a tree
+	bool bBracing = false;
+	bool bBumped = false;
+	bool bWasBumped = false;
+	FIntPoint BraceCell = FIntPoint::ZeroValue;
+	double BraceFor = 0.0;
+	double BraceRest = 0.0;
+	double BraceWeight = 0.0;
+	FQuat BraceUpper = FQuat::Identity;
+	FQuat BraceHand = FQuat::Identity;
+	double BraceElbow = 0.0;
+
+	bool bBriefing = false;
+	bool bHeld = false;
+	double SinceTurn = 0.0;
 	double PaceNow();
 	void FeelStones();
 	void DriveDevice(float DeltaSeconds);

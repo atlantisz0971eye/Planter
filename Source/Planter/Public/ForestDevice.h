@@ -44,6 +44,23 @@ public:
 	/** Puts a sentence in the queue of what the kin says (the room beyond the door uses this for her last words). */
 	void Say(const FString& Text, bool bUrgentLine = false);
 
+	/**
+	 * Something to be read, a page at a time. The device is brought up close and held there, whatever the hand
+	 * wants, until the last page has been turned: what the walker is told before a walk, and Yasmine's words
+	 * beyond the door. A line break in a page is kept; an empty line leaves a gap.
+	 */
+	void Read(const FString& Title, const TArray<FString>& InPages);
+
+	bool IsReading() const { return Pages.Num() > 0; }
+
+	/** The reader's click: finishes the page if it is still being typed, else turns to the next. After the last, the device is let go. */
+	void TurnPage();
+
+	void StopReading() { Pages.Reset(); PageIndex = 0; }
+
+	/** Beyond the door there is no forest to trace and no door to hear. */
+	void SetQuiet(bool bInQuiet) { bQuiet = bInQuiet; }
+
 	/** Replaces the small line at the top of the tube until the kin's state next changes. */
 	void SetMood(const FString& Words) { Mood = Words; }
 
@@ -85,6 +102,16 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pose")
 	FVector LoweredFacing = FVector(-0.5, -0.3, 0.8);
+
+	/** Where it is held to be read: nearer than the hand would hold it, and square to the eye. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pose")
+	FVector ReadLocation = FVector(13.5, -0.5, -2.2);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pose")
+	FVector ReadAlong = FVector(0.04, 1.0, 0.0);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pose")
+	FVector ReadFacing = FVector(-1.0, 0.0, 0.1);
 
 	/** How fast the arm comes up and goes down (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pose", meta = (ClampMin = 0.5))
@@ -169,6 +196,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 8))
 	int32 LineLetters = 26;
 
+	/** A page to be read is set larger than what the kin says in passing: so many times WordScale, and so many letters to a line. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 0.5))
+	float ReadScale = 1.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 8))
+	int32 ReadLetters = 20;
+
+	/** Letters a second when a page is being read (faster than speech: the reader is waiting). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 1))
+	float ReadTypeSpeed = 42.f;
+
 	/** Size of the words on the tube. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 0.3))
 	float WordScale = 1.25f;
@@ -234,4 +272,13 @@ private:
 	double SaidAt = -1000.0;
 	FString Mood;
 	double Flash = 0.0;
+
+	// what is being read
+	TArray<FString> Pages;
+	FString PageTitle;
+	int32 PageIndex = 0;
+	double PageAt = 0.0;
+	/** 0 held as the hand holds it .. 1 held close to be read. */
+	double Close = 0.0;
+	bool bQuiet = false;
 };

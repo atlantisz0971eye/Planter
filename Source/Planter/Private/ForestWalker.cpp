@@ -68,6 +68,16 @@ AForestWalker::AForestWalker()
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationRoll = false;
+
+	Briefing = {
+		TEXT("You are in the fog wood.\n\nThe yellow sign led you here.\n\nYou came for a door."),
+		TEXT("W A S D  to walk.\nMOUSE  to look.\n\nKeep moving. While you stand still the fog closes in."),
+		TEXT("This set is strapped to your wrist.\n\nHold RIGHT MOUSE to raise it.\n\nThe ring it draws is the edge of the fog around you."),
+		TEXT("Yasmine is in the wood too.\n\nShe plants trees in answer to how you walk.\n\nWhat she says comes up here."),
+		TEXT("To find the door, turn the WHEEL (or Q and E) until the two waves lie on each other."),
+		TEXT("Then turn yourself.\n\nThe marks fill when you face the door."),
+		TEXT("Near the door the world bends toward it.\n\nIt does not stay where it was seen.\n\nMind the stones."),
+	};
 }
 
 void AForestWalker::BeginPlay()
@@ -249,6 +259,98 @@ void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 	StepAmount = 0.0;
 	LastCameraX = X;
 	LastCameraY = Y;
+	bHeld = false;
+	bBracing = false;
+
+	// Before the first walk, what there is to know. The forest waits until it has been read.
+	UForestLink* Link = GetLink(this);
+	const bool bMine = Link && Link->IsPlayer() && Link->IsLive();
+	if (bBriefing)
+	{
+		// The connection came back while it was still being read.
+		if (bMine)
+		{
+			Link->SendHold(true);
+		}
+	}
+	else if (bBrief && bMine && !Link->IsBriefed() && !Snapshot.Over.bValid && Device && Briefing.Num() > 0)
+	{
+		Link->SetBriefed();
+		bBriefing = true;
+		Device->Read(BriefingTitle, Briefing);
+		Link->SendHold(true);
+	}
+}
+
+bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds)
+{
+	if (Device && Device->IsReading())
+	{
+		bool bTurn = false;
+		if (Player)
+		{
+			bTurn = Player->WasInputKeyJustPressed(EKeys::LeftMouseButton) || Player->WasInputKeyJustPressed(EKeys::SpaceBar) || Player->WasInputKeyJustPressed(EKeys::Enter);
+		}
+		SinceTurn += DeltaSeconds;
+		if (AutoRead > 0.f && SinceTurn >= AutoRead)
+		{
+			bTurn = true;
+		}
+		if (bTurn)
+		{
+			SinceTurn = 0.0;
+			Device->TurnPage();
+		}
+	}
+	const bool bStill = Device && Device->IsReading();
+	if (bBriefing && !bStill)
+	{
+		bBriefing = false;
+		if (Link && Link->IsPlayer() && Link->IsLive())
+		{
+			Link->SendHold(false);
+		}
+	}
+	return bStill;
+}
+
+void AForestWalker::FeelTrees(double DeltaSeconds)
+{
+	BraceRest = FMath::Max(0.0, BraceRest - DeltaSeconds);
+	AForestTrees* Wood = FindTrees();
+	// The tree right in front of the chest, if there is one.
+	const FIntPoint Here(FMath::FloorToInt32(X), FMath::FloorToInt32(Y));
+	FIntPoint Front = Here;
+	bool bTree = false;
+	for (const double Ahead : { 0.35, 0.6, 0.85 })
+	{
+		const FIntPoint Cell(FMath::FloorToInt32(X + FMath::Cos(Heading) * Ahead), FMath::FloorToInt32(Y + FMath::Sin(Heading) * Ahead));
+		if (Cell != Here && Wood && Wood->IsTree(Cell))
+		{
+			Front = Cell;
+			bTree = true;
+			break;
+		}
+	}
+	const bool bAgainst = bBumped && bTree;
+	if (bBracing)
+	{
+		BraceFor += DeltaSeconds;
+		// The hand comes away when the tree is no longer in front, a while after the walker stops leaning on it,
+		// or when the body has something more urgent to do.
+		if (!bTree || Front != BraceCell || (BraceFor > BraceSeconds.X && !bAgainst) || BraceFor > BraceSeconds.Y || Trip > 0.0)
+		{
+			bBracing = false;
+			BraceRest = 1.2;
+		}
+	}
+	else if (bAgainst && !bWasBumped && BraceRest <= 0.0 && Trip <= 0.0 && FMath::FRand() < BraceChance)
+	{
+		bBracing = true;
+		BraceCell = Front;
+		BraceFor = 0.0;
+	}
+	bWasBumped = bAgainst;
 }
 
 void AForestWalker::UpdateCamera(float DeltaSeconds)
@@ -301,6 +403,7 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 	// A stumble: the body pitches forward and to one side, drops, and catches itself.
 	const double Along = 1.0 - Trip;
 	const double Lurch = Trip > 0.0 ? FMath::Sin(Along * UE_DOUBLE_PI) * FMath::Sqrt(FMath::Max(0.0, 1.0 - Along)) * 1.3 : 0.0;
+	LurchNow = Lurch;
 	Pitch -= 11.0 * Lurch;
 	Roll += TripSide * 6.0 * Lurch;
 
@@ -328,7 +431,7 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 
 	UpdateWarp(DeltaSeconds);
 	// The body faces where the walker means to go; the camera on it lags and overshoots.
-	UpdateBody(Aim.Yaw);
+	UpdateBody(Aim.Yaw, DeltaSeconds);
 }
 
 void AForestWalker::BuildBody()
@@ -350,7 +453,7 @@ void AForestWalker::BuildBody()
 		if (Slot == TEXT("CT_Shirt")) Color = ShirtColor;
 		else if (Slot == TEXT("CT_Skin")) Color = SkinColor;
 		else if (Slot == TEXT("CT_Tie")) Color = FLinearColor(0.012f, 0.012f, 0.014f);
-		else if (Slot == TEXT("CT_Glove")) Color = FLinearColor(0.014f, 0.012f, 0.01f);
+		else if (Slot == TEXT("CT_Glove")) Color = FLinearColor(0.007f, 0.006f, 0.005f);
 		else if (Slot == TEXT("CT_Shoe")) Color = FLinearColor(0.008f, 0.008f, 0.008f);
 		else if (Slot == TEXT("CT_Hair")) Color = FLinearColor(0.012f, 0.01f, 0.008f);
 		MID->SetVectorParameterValue(TEXT("Color"), Color);
@@ -386,29 +489,35 @@ void AForestWalker::BuildBody()
 	};
 	// Measures of the model, cm: neck 153 up, shoulders 21.5 out and 145.5 up, elbow 30 below the shoulder,
 	// hips 9.5 out and 93 up, knee 44 below the hip.
-	Make(TEXT("Torso"), BodyRoot, FVector::ZeroVector, false);
-	UStaticMeshComponent* Head = Make(TEXT("Head"), BodyRoot, FVector(0.0, 0.0, 153.0), false);
-	UStaticMeshComponent* ArmRight = Make(TEXT("UpperArm"), BodyRoot, FVector(0.0, 21.5, 145.5), false);
-	UStaticMeshComponent* ArmLeft = Make(TEXT("UpperArm"), BodyRoot, FVector(0.0, -21.5, 145.5), true);
+	// The head and the arms ride on the trunk, so they go with it when it turns and leans.
+	UStaticMeshComponent* Chest = Make(TEXT("Torso"), BodyRoot, FVector::ZeroVector, false);
+	UStaticMeshComponent* Head = Make(TEXT("Head"), Chest, FVector(0.0, 0.0, 153.0), false);
+	UStaticMeshComponent* ArmRight = Make(TEXT("UpperArm"), Chest, FVector(0.0, 21.5, 145.5), false);
+	UStaticMeshComponent* ArmLeft = Make(TEXT("UpperArm"), Chest, FVector(0.0, -21.5, 145.5), true);
 	UStaticMeshComponent* ThighRight = Make(TEXT("Thigh"), BodyRoot, FVector(0.0, 9.5, 93.0), false);
 	UStaticMeshComponent* ThighLeft = Make(TEXT("Thigh"), BodyRoot, FVector(0.0, -9.5, 93.0), true);
 	Make(TEXT("Shin"), ThighRight, FVector(0.0, 0.0, -44.0), false);
 	Make(TEXT("Shin"), ThighLeft, FVector(0.0, 0.0, -44.0), false);
-	Make(TEXT("Forearm"), ArmRight, FVector(0.8, 0.0, -30.0), false);
-	Make(TEXT("Forearm"), ArmLeft, FVector(0.8, 0.0, -30.0), false);
+	UStaticMeshComponent* ForeRight = Make(TEXT("Forearm"), ArmRight, FVector(0.8, 0.0, -30.0), false);
+	UStaticMeshComponent* ForeLeft = Make(TEXT("Forearm"), ArmLeft, FVector(0.8, 0.0, -30.0), false);
+	// The wrist is 31 below the elbow.
+	Make(TEXT("Hand"), ForeRight, FVector(3.3, 0.0, -31.0), false);
+	Make(TEXT("Hand"), ForeLeft, FVector(3.3, 0.0, -31.0), false);
 	// His own head would fill the picture whenever he looked up. He does not see it; the light still does.
 	Head->SetOwnerNoSee(true);
 	Head->bCastHiddenShadow = true;
 }
 
-void AForestWalker::UpdateBody(double BodyYaw)
+void AForestWalker::UpdateBody(double BodyYaw, float DeltaSeconds)
 {
-	if (!BodyRoot || BodyParts.Num() < 10)
+	if (!BodyRoot || BodyParts.Num() < 12)
 	{
 		return;
 	}
 	const FRotator Facing(0.0, BodyYaw, 0.0);
 	BodyRoot->SetWorldLocationAndRotation(GetActorLocation() + Facing.RotateVector(BodyOffset), Facing);
+	const double Time = GetWorld()->GetTimeSeconds();
+	const double Delta = FMath::Min(static_cast<double>(DeltaSeconds), 0.1);
 
 	// The same step that bobs the camera: one stride is a full turn of the phase, right leg first.
 	const double Swing = FMath::Sin(StepPhase) * StepAmount;
@@ -418,23 +527,129 @@ void AForestWalker::UpdateBody(double BodyYaw)
 	// A knee bends while its leg is coming forward, and is straight when it lands.
 	BodyParts[6]->SetRelativeRotation(FRotator(-Gait.Y * FMath::Max(0.0, Through), 0.0, 0.0));
 	BodyParts[7]->SetRelativeRotation(FRotator(-Gait.Y * FMath::Max(0.0, -Through), 0.0, 0.0));
-	// Arms swing against the legs. At a slow walk they hang; at the forest's pace the elbows come up, and a
-	// little more as each arm comes forward.
+
 	const double Run = FMath::SmoothStep(0.35, 0.9, StepAmount);
-	const double Hang = 6.0 + (ArmBend - 6.0) * Run;
-	BodyParts[2]->SetRelativeRotation(FRotator(-Gait.Z * Swing, 0.0, 0.0));
-	BodyParts[3]->SetRelativeRotation(FRotator(Gait.Z * Swing, 0.0, 0.0));
-	BodyParts[8]->SetRelativeRotation(FRotator(Hang + 8.0 * Run * FMath::Max(0.0, -Swing), 0.0, 0.0));
-	BodyParts[9]->SetRelativeRotation(FRotator(Hang + 8.0 * Run * FMath::Max(0.0, Swing), 0.0, 0.0));
+	const double Flail = FMath::Clamp(LurchNow, 0.0, 1.0);
+
+	// The trunk: the shoulders turn against the hips, it leans into a run, pitches with a stumble, and turns
+	// its right shoulder toward a tree the hand is on. It turns about the hips, not about the ground.
+	const FRotator Lean(-(1.0 + 2.0 * Run) - 4.0 * Flail - 4.0 * BraceWeight, TorsoTwist * Swing - 10.0 * BraceWeight, TripSide * 3.0 * Flail);
+	const FVector Hips(0.0, 0.0, 93.0);
+	BodyParts[0]->SetRelativeLocationAndRotation(Hips - Lean.RotateVector(Hips), Lean);
+
+	// A hand on the tree: where the arm would have to be for the heel of the hand to lie on the bark.
+	bool bSolved = false;
+	if (bBracing && Trees.IsValid())
+	{
+		const double Radius = Trees->GetTrunkRadius(BraceCell);
+		const FTransform Chest = BodyParts[0]->GetComponentTransform();
+		const FVector Socket(0.0, 21.5, 145.5);
+		const FVector Shoulder = Chest.TransformPosition(Socket);
+		const FVector Foot = Forest::OnGround(BraceCell.X + 0.5, BraceCell.Y + 0.5);
+		FVector Out = Shoulder - Foot;
+		Out.Z = 0.0;
+		const double Away = Out.Size();
+		if (Radius > 4.0 && Away > Radius + 8.0 && Away - Radius <= BraceReach)
+		{
+			const FVector Normal = Out / Away; // out of the bark, toward the walker
+			const FVector Wrist = FVector(Foot.X, Foot.Y, Shoulder.Z - 14.0) + Normal * (Radius + 3.0);
+			const FVector Reach = Chest.InverseTransformPosition(Wrist) - Socket;
+			const double Upper = 30.0;
+			const double Fore = 31.2;
+			const double Far = FMath::Clamp(Reach.Size(), 14.0, Upper + Fore - 0.4);
+			const FVector Dir = Reach.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+			const double CosAt = FMath::Clamp((Upper * Upper + Far * Far - Fore * Fore) / (2.0 * Upper * Far), -1.0, 1.0);
+			// The elbow hangs down and out.
+			FVector Pole(-0.25, 0.55, -1.0);
+			Pole = (Pole - Dir * FVector::DotProduct(Pole, Dir)).GetSafeNormal(UE_SMALL_NUMBER, FVector::DownVector);
+			const FVector Humerus = Dir * CosAt + Pole * FMath::Sqrt(FMath::Max(0.0, 1.0 - CosAt * CosAt));
+			const FVector Radial = (Dir * Far - Humerus * Upper).GetSafeNormal(UE_SMALL_NUMBER, Dir);
+			const FVector Bend = (Radial - Humerus * FVector::DotProduct(Radial, Humerus)).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+			// The arm's mesh hangs along -Z and bends toward +X.
+			BraceUpper = FRotationMatrix::MakeFromZX(-Humerus, Bend).ToQuat();
+			// (The two pieces already meet at a slight angle when the elbow reads zero.)
+			BraceElbow = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Humerus, Radial), -1.0, 1.0))) - 4.0;
+			// The hand: fingers up the trunk, flat to the bark.
+			const FVector Fingers = (FVector::UpVector - Normal * 0.12).GetSafeNormal();
+			BraceHand = FRotationMatrix::MakeFromZY(-Fingers, Normal).ToQuat();
+			bSolved = true;
+		}
+		else if (BraceFor > 0.3)
+		{
+			// Out of reach: the thought is dropped.
+			bBracing = false;
+			BraceRest = 0.6;
+		}
+	}
+	BraceWeight = FMath::FInterpTo(BraceWeight, bSolved ? 1.0 : 0.0, Delta, bSolved ? 9.0 : 6.0);
+
+	// The arms. What each should be doing is worked out, and the arm is led to it on a spring.
+	const double ArmSwing = FMath::Sin(StepPhase - 0.45) * StepAmount; // they trail the legs a little
+	const double Hang = 8.0 + (ArmBend - 8.0) * Run;
+	const double Breath = FMath::Sin(Time * 1.5);
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const double Sign = Side == 0 ? 1.0 : -1.0; // right, left
+		const double Forward = -Sign * ArmSwing;      // the right arm is back while the right leg is forward
+		double Want[4] = {
+			Gait.Z * Forward - 3.0 * Run + Breath * 0.8,
+			4.0 + 3.0 * Run,
+			6.0 + 14.0 * Run + 8.0 * Run * FMath::Max(0.0, Forward),
+			Hang + 10.0 * Run * FMath::Max(0.0, Forward),
+		};
+		if (Flail > 0.0)
+		{
+			// Thrown forward and wide to catch the fall; wider on the side the body is going over to.
+			const bool bFalling = TripSide * Sign > 0.0;
+			const double Shake = FMath::Sin(Time * 23.0 + Side * 2.1) * 6.0;
+			Want[0] += Flail * ((bFalling ? 62.0 : 38.0) + Shake);
+			Want[1] += Flail * (bFalling ? 46.0 : 24.0);
+			Want[2] *= 1.0 - Flail;
+			Want[3] = FMath::Lerp(Want[3], 24.0, Flail);
+		}
+		double Left = Delta;
+		while (Left > 1e-5)
+		{
+			const double Step = FMath::Min(Left, 1.0 / 120.0);
+			Left -= Step;
+			for (int32 K = 0; K < 4; ++K)
+			{
+				ArmSpeed[Side][K] += ((Want[K] - ArmPose[Side][K]) * ArmSpring.X - ArmSpeed[Side][K] * ArmSpring.Y) * Step;
+				ArmPose[Side][K] += ArmSpeed[Side][K] * Step;
+			}
+		}
+		// Turned in about its own length first, then swung forward, then lifted away from the body.
+		FQuat Shoulder = FQuat(FRotator(0.0, 0.0, -Sign * ArmPose[Side][1])) * FQuat(FRotator(ArmPose[Side][0], 0.0, 0.0)) * FQuat(FRotator(0.0, -Sign * ArmPose[Side][2], 0.0));
+		double Elbow = FMath::Clamp(ArmPose[Side][3], 0.0, 140.0);
+		const FQuat Loose(FRotator(5.0 - 14.0 * Flail, 0.0, 0.0));
+		const bool bHandOut = Side == 0 && BraceWeight > 0.001;
+		if (bHandOut)
+		{
+			Shoulder = FQuat::Slerp(Shoulder, BraceUpper, BraceWeight);
+			Elbow = FMath::Lerp(Elbow, BraceElbow, BraceWeight);
+		}
+		BodyParts[2 + Side]->SetRelativeRotation(Shoulder);
+		BodyParts[8 + Side]->SetRelativeRotation(FRotator(Elbow, 0.0, 0.0));
+		if (bHandOut)
+		{
+			const FQuat OnBark = BodyParts[8 + Side]->GetComponentQuat().Inverse() * BraceHand;
+			BodyParts[10 + Side]->SetRelativeRotation(FQuat::Slerp(Loose, OnBark, BraceWeight));
+		}
+		else
+		{
+			BodyParts[10 + Side]->SetRelativeRotation(Loose);
+		}
+	}
+
 	// The left arm is the one that carries the device: while it is held up, the arm on the screen is the device's own.
 	const bool bLifted = Device && Device->GetRaise() > 0.02f;
 	if (BodyParts[3]->IsVisible() == bLifted)
 	{
 		BodyParts[3]->SetVisibility(!bLifted);
 		BodyParts[9]->SetVisibility(!bLifted);
+		BodyParts[11]->SetVisibility(!bLifted);
 	}
 }
-
 void AForestWalker::UpdateWarp(float DeltaSeconds)
 {
 	if (!WarpMID)
@@ -454,7 +669,8 @@ void AForestWalker::UpdateWarp(float DeltaSeconds)
 	}
 
 	double Wanted = 0.0;
-	const double Pull = Door.IsValid() ? Door->GetPull() : 0.0;
+	// Beyond the door there is no door: the forest it stood in is over.
+	const double Pull = Door.IsValid() && !bInRoom ? Door->GetPull() : 0.0;
 	if (Pull > 0.0)
 	{
 		const FVector Heart = Door->GetHeart();
@@ -667,6 +883,7 @@ void AForestWalker::Follow(double DeltaSeconds)
 	Heading = FollowTarget.H;
 	bStuck = FollowTarget.bBlocked || FollowTarget.bWall;
 	bAtWall = FollowTarget.bWall;
+	bBumped = FollowTarget.bBlocked;
 
 	// A recorded heading snaps in steps of 45 degrees (it came from arrow keys): ease the camera after it.
 	if (AController* MyController = GetController())
@@ -712,6 +929,7 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 
 	bStuck = false;
 	bAtWall = false;
+	bBumped = false;
 	if (Length > UE_DOUBLE_SMALL_NUMBER)
 	{
 		FindTrees();
@@ -722,15 +940,29 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 		const double NextY = Y + Dy * Pace * DeltaSeconds;
 		bool bMoved = false;
 		// Each axis is tried on its own, so you slide along whatever is in the way.
-		if (!FMath::IsNearlyZero(Dx, 1e-6) && !IsBlocked(Link, NextX, Y))
+		if (!FMath::IsNearlyZero(Dx, 1e-6))
 		{
-			X = NextX;
-			bMoved = true;
+			if (!IsBlocked(Link, NextX, Y))
+			{
+				X = NextX;
+				bMoved = true;
+			}
+			else if (FMath::Abs(Dx) > 0.3)
+			{
+				bBumped = true;
+			}
 		}
-		if (!FMath::IsNearlyZero(Dy, 1e-6) && !IsBlocked(Link, X, NextY))
+		if (!FMath::IsNearlyZero(Dy, 1e-6))
 		{
-			Y = NextY;
-			bMoved = true;
+			if (!IsBlocked(Link, X, NextY))
+			{
+				Y = NextY;
+				bMoved = true;
+			}
+			else if (FMath::Abs(Dy) > 0.3)
+			{
+				bBumped = true;
+			}
 		}
 		if (bMoved)
 		{
@@ -758,11 +990,17 @@ void AForestWalker::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UForestLink* Link = GetLink(this);
+	// Something on the device is to be read first: the feet wait for it.
+	const bool bReading = Reading(Cast<APlayerController>(GetController()), Link, DeltaSeconds);
 	if (bInRoom)
 	{
 		APlayerController* RoomPlayer = Cast<APlayerController>(GetController());
 		Look(RoomPlayer, DeltaSeconds);
-		WalkRoom(RoomPlayer, FMath::Min(0.1, static_cast<double>(DeltaSeconds)));
+		bBracing = false;
+		if (!bHeld && !bReading)
+		{
+			WalkRoom(RoomPlayer, FMath::Min(0.1, static_cast<double>(DeltaSeconds)));
+		}
 		// The walk is over and the server ignores poses. R still asks for a new forest.
 		if (Link && Link->IsPlayer() && Link->IsLive() && RoomPlayer && RoomPlayer->WasInputKeyJustPressed(EKeys::R))
 		{
@@ -798,7 +1036,8 @@ void AForestWalker::Tick(float DeltaSeconds)
 	else if (bWalking)
 	{
 		Look(Player, DeltaSeconds);
-		if (Link->IsConnected())
+		bBumped = false;
+		if (Link->IsConnected() && !bReading)
 		{
 			Walk(Player, *Link, Step);
 		}
@@ -807,6 +1046,7 @@ void AForestWalker::Tick(float DeltaSeconds)
 	{
 		Follow(Step);
 	}
+	FeelTrees(Step);
 
 	// Where they have been: half a cell at a time.
 	if (Trail.Num() == 0 || FVector2D::DistSquared(Trail.Last(), FVector2D(X, Y)) > 0.25)

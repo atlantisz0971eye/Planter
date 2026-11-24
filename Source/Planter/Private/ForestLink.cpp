@@ -409,6 +409,12 @@ void UForestLink::SendReset()
 	Send(TEXT("{\"t\":\"reset\"}"));
 }
 
+void UForestLink::SendHold(bool bOn)
+{
+	UE_LOG(LogForest, Log, TEXT("%s"), bOn ? TEXT("Asking the forest to wait") : TEXT("Letting the forest go on"));
+	Send(bOn ? TEXT("{\"t\":\"hold\",\"on\":true}") : TEXT("{\"t\":\"hold\",\"on\":false}"));
+}
+
 void UForestLink::Dispatch(const FString& Text)
 {
 	TSharedPtr<FJsonObject> Msg;

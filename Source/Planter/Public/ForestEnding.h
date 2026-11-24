@@ -80,6 +80,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling", meta = (ClampMin = 0))
 	float YarnSag = 7.f;
 
+	// The mist the forest ended in, hung with it: thin where one could still see, thicker toward the edge of the
+	// space and past it, and thicker altogether the closer the space had drawn in. Thin enough everywhere that
+	// the yarn above it shows through.
+
+	/** Unlit, translucent; opacity = vertex alpha x "Opacity" x its own drifting noise; "Color". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling")
+	TSoftObjectPtr<UMaterialInterface> MistMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling")
+	FLinearColor MistColor = FLinearColor(0.06f, 0.064f, 0.068f);
+
+	/** Sheets of it, one under another. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling", meta = (ClampMin = 0, ClampMax = 8))
+	int32 MistLayers = 3;
+
+	/** The first sheet hangs X cm under the ceiling, the last Y. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling")
+	FVector2D MistDepth = FVector2D(13.0, 46.0);
+
+	/** How much one sheet hides in the open middle (X) and at the edge of the space (Y), 0..1. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Ceiling")
+	FVector2D MistThickness = FVector2D(0.06, 0.24);
+
 	// ---------- the two of them ----------
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Room")
@@ -101,6 +124,9 @@ protected:
 	TObjectPtr<UProceduralMeshComponent> Yarn;
 
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UProceduralMeshComponent> Mist;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
 	TObjectPtr<UPointLightComponent> Bulb;
 
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
@@ -116,6 +142,7 @@ private:
 	void Open();
 	void Close();
 	void LayYarn(const TArray<FVector2D>& Trail, const FVector2D& Centre, double CmPerCell);
+	void LayMist(const FForestSpace* Space, double CmPerCell);
 	void Speak();
 
 	UPROPERTY(Transient)
@@ -127,6 +154,11 @@ private:
 	bool bWanted = false;
 	bool bOpen = false;
 	bool bSpoken = false;
+	/** The walker is kept where they arrived until she has been read. */
+	bool bHolding = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> MistMID;
 	double OpenedAt = 0.0;
 	int32 Concepts = 0;
 	TArray<FString> Words;

@@ -271,6 +271,48 @@ void AForestDevice::Say(const FString& Text, bool bUrgentLine)
 	Flash = 1.0;
 }
 
+void AForestDevice::Read(const FString& Title, const TArray<FString>& InPages)
+{
+	Pages.Reset();
+	for (const FString& Page : InPages)
+	{
+		if (!Page.TrimStartAndEnd().IsEmpty())
+		{
+			Pages.Add(Page);
+		}
+	}
+	PageTitle = Title;
+	PageIndex = 0;
+	PageAt = GetWorld() ? GetWorld()->GetTimeSeconds() + 0.7 : 0.0; // the arm is still coming up
+	Flash = 1.0;
+}
+
+void AForestDevice::TurnPage()
+{
+	if (!IsReading() || !GetWorld())
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const double Whole = Pages[PageIndex].Len() / FMath::Max(1.f, ReadTypeSpeed);
+	if (Now - PageAt < Whole)
+	{
+		// Still being typed: the first click only brings up the rest of it.
+		PageAt = Now - Whole - 0.001;
+		return;
+	}
+	if (Now - PageAt < Whole + 0.25)
+	{
+		return; // a second click in the same breath is not a page read
+	}
+	++PageIndex;
+	PageAt = Now;
+	if (PageIndex >= Pages.Num())
+	{
+		StopReading();
+	}
+}
+
 void AForestDevice::Listen(float DeltaSeconds)
 {
 	const AForestWalker* Walker = Cast<AForestWalker>(GetOwner());
@@ -286,7 +328,7 @@ void AForestDevice::Listen(float DeltaSeconds)
 		}
 	}
 
-	Pull = Door.IsValid() ? Door->GetPull() : 0.0;
+	Pull = Door.IsValid() && !bQuiet ? Door->GetPull() : 0.0;
 	Gain = 0.0;
 	if (Pull > 0.0 && Walker)
 	{
@@ -305,7 +347,7 @@ void AForestDevice::Sweep(double Now, float DeltaSeconds)
 {
 	const UForestLink* Link = TubeLink(this);
 	const FForestSpace* Space = Link ? &Link->GetSpace() : nullptr;
-	if (!Space || !Space->bValid || Space->R.Num() == 0)
+	if (!Space || !Space->bValid || Space->R.Num() == 0 || bQuiet)
 	{
 		Traced.Reset();
 		return;
@@ -341,11 +383,17 @@ void AForestDevice::Drive(bool bRaise, double Notches, float DeltaSeconds)
 	const double Now = GetWorld()->GetTimeSeconds();
 
 	// The arm.
-	Raise = FMath::FInterpTo(Raise, bRaise ? 1.0 : 0.0, static_cast<double>(DeltaSeconds), static_cast<double>(RaiseSpeed));
+	const bool bReading = IsReading();
+	Raise = FMath::FInterpTo(Raise, bRaise || bReading ? 1.0 : 0.0, static_cast<double>(DeltaSeconds), static_cast<double>(bReading ? RaiseSpeed * 0.45f : RaiseSpeed));
+	Close = FMath::FInterpTo(Close, bReading ? 1.0 : 0.0, static_cast<double>(DeltaSeconds), 3.5);
 	const double Up = TubeEase(Raise);
+	const double Near = TubeEase(Close);
 	const FQuat Low = FRotationMatrix::MakeFromXZ(LoweredAlong, LoweredFacing).ToQuat();
 	const FQuat High = FRotationMatrix::MakeFromXZ(RaisedAlong, RaisedFacing).ToQuat();
-	Body->SetRelativeLocationAndRotation(FMath::Lerp(LoweredLocation, RaisedLocation, Up), FQuat::Slerp(Low, High, Up));
+	const FQuat Held = FRotationMatrix::MakeFromXZ(ReadAlong, ReadFacing).ToQuat();
+	Body->SetRelativeLocationAndRotation(
+		FMath::Lerp(FMath::Lerp(LoweredLocation, RaisedLocation, Up), ReadLocation, Near),
+		FQuat::Slerp(FQuat::Slerp(Low, High, Up), Held, Near));
 	const bool bShown = Raise > 0.02;
 	if (Body->IsVisible() != bShown)
 	{
@@ -416,12 +464,66 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 	const AForestWalker* Walker = Cast<AForestWalker>(GetOwner());
 	const UForestLink* Link = TubeLink(this);
 	const FForestSpace* Space = Link ? &Link->GetSpace() : nullptr;
+	const FLinearColor Dim = Phosphor * 0.16f;
+
+	// ---------- a page to be read: nothing else is on the tube ----------
+	if (IsReading() && Pages.IsValidIndex(PageIndex))
+	{
+		const FString& Page = Pages[PageIndex];
+		const int32 Typed = FMath::Clamp(FMath::FloorToInt32((Now - PageAt) * ReadTypeSpeed), 0, Page.Len());
+		Words(PageTitle, 256.0, 60.0, 1.0, Phosphor * 0.5f);
+		Line(At(168.0, 84.0), At(344.0, 84.0), 1.0, Dim * 2.f);
+
+		// The whole page is laid out first, so nothing moves as it is typed.
+		TArray<FString> Paragraphs;
+		Page.ParseIntoArray(Paragraphs, TEXT("\n"), false);
+		TArray<FString> Lines;
+		for (const FString& Paragraph : Paragraphs)
+		{
+			if (Paragraph.TrimStartAndEnd().IsEmpty())
+			{
+				Lines.Add(FString());
+			}
+			else
+			{
+				Wrap(Paragraph, ReadLetters, Lines);
+			}
+		}
+		const double Pitch = 19.5 * ReadScale;
+		double Y = 258.0 - (Lines.Num() - 1) * Pitch * 0.5;
+		int32 Left = Typed;
+		for (const FString& Whole : Lines)
+		{
+			if (Left <= 0)
+			{
+				break;
+			}
+			if (!Whole.IsEmpty() && Font)
+			{
+				const FVector2D Scale(WordScale * ReadScale * Unit, WordScale * ReadScale * Unit);
+				const FVector2D Size = Canvas->K2_TextSize(Font, Whole, Scale);
+				FString Shown = Whole.Left(Left);
+				if (Left < Whole.Len() && FMath::Fmod(Now * 6.0, 2.0) < 1.0)
+				{
+					Shown += TEXT("_");
+				}
+				Canvas->K2_DrawText(Font, Shown, FVector2D(256.0 * Unit - Size.X * 0.5, Y * Unit), Scale, Phosphor, 0.f, FLinearColor::Black, FVector2D::ZeroVector, false, true, false, FLinearColor::Black);
+			}
+			Left -= Whole.Len() + 1;
+			Y += Pitch;
+		}
+		Words(FString::Printf(TEXT("%d / %d"), PageIndex + 1, Pages.Num()), 256.0, 436.0, 1.0, Phosphor * 0.45f);
+		if (Typed >= Page.Len() && FMath::Fmod(Now * 1.6, 1.0) < 0.62)
+		{
+			Words(TEXT("CLICK"), 256.0, 466.0, 1.1, Amber);
+		}
+		return;
+	}
 
 	// ---------- the trace ----------
 	const FVector2D Centre(256.0, 166.0);
 	const double Ring = 128.0;
 	const double PerCell = Ring / FMath::Max(4.f, RangeCells);
-	const FLinearColor Dim = Phosphor * 0.16f;
 	for (const double Cells : { 8.0, 16.0 })
 	{
 		const double Radius = Cells * PerCell;

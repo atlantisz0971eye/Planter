@@ -688,6 +688,22 @@ void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double
 	}
 }
 
+double AForestTrees::GetTrunkRadius(const FIntPoint& Cell) const
+{
+	const int32* Index = Live.Find(Cell);
+	const UWorld* World = GetWorld();
+	if (!Index || !Trees.IsValidIndex(*Index) || !World)
+	{
+		return 0.0;
+	}
+	const FTree& Tree = Trees[*Index];
+	const double Grow = GrowSeconds > 0.f ? FMath::Clamp((World->GetTimeSeconds() - Tree.BirthTime) / GrowSeconds, 0.0, 1.0) : 1.0;
+	FShape Look;
+	Shape(Tree.Cell, Tree.ShownSize, Grow, 0.0, Look);
+	// The trunk's mesh is 100 cm across at the root; above the flare it is about 0.7 of that.
+	return Look.Trunk.GetScale3D().X * 50.0 * 0.7;
+}
+
 void AForestTrees::WriteTransforms(int32 Index, double Now)
 {
 	const FTree& Tree = Trees[Index];

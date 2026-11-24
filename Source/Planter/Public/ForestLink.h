@@ -40,6 +40,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Forest")
 	void SendReset();
 
+	/**
+	 * Ask the server to wait (nothing grows, the space does not move, poses are ignored), or to go on.
+	 * Only the walker is listened to. Letting go of a walk that had not begun starts it afresh, clocks at zero.
+	 */
+	void SendHold(bool bOn);
+
+	/** The walker has been told how the game is played, once since the game was started. */
+	bool IsBriefed() const { return bBriefed; }
+	void SetBriefed() { bBriefed = true; }
+
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	bool IsConnected() const { return bConnected; }
 
@@ -106,6 +116,7 @@ private:
 	bool bOver = false;
 	bool bEnded = false;
 	bool bBlock = true;
+	bool bBriefed = false;
 	int32 Gen = 0;
 	FForestSpace Space;
 };

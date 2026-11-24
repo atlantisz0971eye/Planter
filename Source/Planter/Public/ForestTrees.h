@@ -66,6 +66,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	int32 GetTreeCount() const { return Live.Num(); }
 
+	/** How thick the trunk in this cell is through its body, as drawn right now (radius, cm). 0 where no tree stands. */
+	double GetTrunkRadius(const FIntPoint& Cell) const;
+
 	/**
 	 * Leave empty to use the trunk generated in code (a crooked column, flared at the root).
 	 * A replacement must be upright, 100 cm tall and 100 cm across at the root, pivot in the centre,
