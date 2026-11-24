@@ -7,8 +7,11 @@
 #include "EngineUtils.h"
 #include "ForestLink.h"
 #include "ForestTrees.h"
+#include "ForestWall.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 
 namespace
 {
@@ -30,25 +33,31 @@ AForestWalker::AForestWalker()
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
 
+	// A camera worn on the chest. It does not follow the aim rigidly: UpdateCamera() places it every frame.
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Root);
-	Camera->SetRelativeLocation(FVector(0.0, 0.0, EyeHeight));
-	Camera->bUsePawnControlRotation = true;
-	Camera->SetFieldOfView(100.f);
+	Camera->SetRelativeLocation(FVector(0.0, 0.0, CameraHeight));
+	Camera->bUsePawnControlRotation = false;
+	Camera->SetFieldOfView(118.f);
 
-	// Held a little low and to the right of the lens, so trunks throw shadows you can see.
+	// The lamp is part of the camera unit, just beside the lens, so it shakes with it.
+	// A real falloff now: a trunk at arm's length burns out, and the camera's slow exposure pulls it back.
 	Torch = CreateDefaultSubobject<USpotLightComponent>(TEXT("Torch"));
 	Torch->SetupAttachment(Camera);
-	Torch->SetRelativeLocation(FVector(10.0, 18.0, -22.0));
-	// No inverse-square falloff: with it, a trunk at arm's length burns out to white (tried 2026-11-24).
-	Torch->bUseInverseSquaredFalloff = false;
-	Torch->SetLightFalloffExponent(2.5f);
-	Torch->SetIntensity(2.5f);
-	Torch->SetLightColor(FLinearColor(1.f, 0.93f, 0.82f));
-	Torch->SetInnerConeAngle(14.f);
-	Torch->SetOuterConeAngle(42.f);
-	Torch->SetAttenuationRadius(1900.f);
+	Torch->SetRelativeLocation(FVector(4.0, 9.0, -5.0));
+	Torch->bUseInverseSquaredFalloff = true;
+	Torch->SetIntensityUnits(ELightUnits::Candelas);
+	Torch->SetIntensity(16.f);
+	Torch->SetLightColor(FLinearColor(1.f, 0.95f, 0.86f));
+	// A hot centre that falls away gradually: a hard-edged disc looked like a stage spotlight.
+	Torch->SetInnerConeAngle(8.f);
+	Torch->SetOuterConeAngle(40.f);
+	Torch->SetAttenuationRadius(2600.f);
 	Torch->SetCastShadows(true);
+	// How much the beam shows in the mist is set every frame in UpdateCamera().
+	Torch->SetVolumetricScatteringIntensity(BeamStrength);
+
+	LensMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_BodycamLens.M_BodycamLens")));
 
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationPitch = false;
@@ -59,10 +68,51 @@ void AForestWalker::BeginPlay()
 {
 	Super::BeginPlay();
 
-	Camera->SetRelativeLocation(FVector(0.0, 0.0, EyeHeight));
-	// No motion blur for now: the camera look is its own milestone (M5).
-	Camera->PostProcessSettings.bOverride_MotionBlurAmount = true;
-	Camera->PostProcessSettings.MotionBlurAmount = 0.f;
+	Camera->SetRelativeLocation(FVector(0.0, 0.0, CameraHeight));
+
+	// A small, cheap sensor behind a wide lens.
+	FPostProcessSettings& Lens = Camera->PostProcessSettings;
+	Lens.bOverride_VignetteIntensity = true;
+	Lens.VignetteIntensity = 0.8f;
+	Lens.bOverride_SceneFringeIntensity = true;
+	Lens.SceneFringeIntensity = 2.5f;
+	Lens.bOverride_FilmGrainIntensity = true;
+	Lens.FilmGrainIntensity = 0.5f;
+	Lens.bOverride_BloomIntensity = true;
+	Lens.BloomIntensity = 1.1f;
+	Lens.bOverride_MotionBlurAmount = true;
+	Lens.MotionBlurAmount = 0.3f;
+	Lens.bOverride_MotionBlurMax = true;
+	Lens.MotionBlurMax = 3.f;
+	// Exposure hunts slowly: a lit trunk up close blows out first and is pulled back a moment later.
+	Lens.bOverride_AutoExposureMethod = true;
+	Lens.AutoExposureMethod = AEM_Histogram;
+	Lens.bOverride_AutoExposureMinBrightness = true;
+	Lens.AutoExposureMinBrightness = ExposureRange.X;
+	Lens.bOverride_AutoExposureMaxBrightness = true;
+	Lens.AutoExposureMaxBrightness = ExposureRange.Y;
+	Lens.bOverride_AutoExposureSpeedUp = true;
+	Lens.AutoExposureSpeedUp = 1.6f;
+	Lens.bOverride_AutoExposureSpeedDown = true;
+	Lens.AutoExposureSpeedDown = 0.6f;
+	// Flat, slightly cold video colour.
+	Lens.bOverride_ColorSaturation = true;
+	Lens.ColorSaturation = FVector4(0.84, 0.87, 0.9, 1.0);
+	Lens.bOverride_ColorContrast = true;
+	Lens.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+
+	if (UMaterialInterface* Material = LensMaterial.IsNull() ? nullptr : LensMaterial.LoadSynchronous())
+	{
+		LensMID = UMaterialInstanceDynamic::Create(Material, this);
+		LensMID->SetScalarParameterValue(TEXT("Distortion"), LensDistortion);
+		// Zoom in just enough that the bent corners never show past the edge of the frame.
+		LensMID->SetScalarParameterValue(TEXT("Zoom"), 1.f / (1.f + LensDistortion * 0.5f));
+		Lens.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, LensMID));
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Lens material %s is missing: no wide-angle distortion"), *LensMaterial.ToString());
+	}
 
 	if (APlayerController* Player = Cast<APlayerController>(GetController()))
 	{
@@ -104,6 +154,84 @@ void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 		MyController->SetControlRotation(FRotator(0.0, FMath::RadiansToDegrees(Heading), 0.0));
 	}
 	SyncActor();
+
+	// A new forest: the camera starts settled, facing where the body faces.
+	CameraYaw = FMath::RadiansToDegrees(Heading);
+	CameraPitch = 0.0;
+	CameraYawSpeed = 0.0;
+	CameraPitchSpeed = 0.0;
+	StepPhase = 0.0;
+	StepAmount = 0.0;
+	LastCameraX = X;
+	LastCameraY = Y;
+}
+
+void AForestWalker::UpdateCamera(float DeltaSeconds)
+{
+	const AController* MyController = GetController();
+	const FRotator Aim = MyController ? MyController->GetControlRotation() : FRotator::ZeroRotator;
+	const double AimPitch = FRotator::NormalizeAxis(Aim.Pitch);
+
+	// The body turns; the camera strapped to it follows on a spring, a little late, and overshoots a little.
+	double Remaining = FMath::Min(static_cast<double>(DeltaSeconds), 0.1);
+	while (Remaining > 1e-5)
+	{
+		const double Step = FMath::Min(Remaining, 1.0 / 120.0);
+		Remaining -= Step;
+		CameraYawSpeed += (FMath::FindDeltaAngleDegrees(CameraYaw, Aim.Yaw) * CameraStiffness - CameraYawSpeed * CameraDamping) * Step;
+		CameraPitchSpeed += ((AimPitch - CameraPitch) * CameraStiffness - CameraPitchSpeed * CameraDamping) * Step;
+		CameraYaw = FRotator::NormalizeAxis(CameraYaw + CameraYawSpeed * Step);
+		CameraPitch += CameraPitchSpeed * Step;
+	}
+
+	// Steps: the phase advances with ground covered, so the bob always matches the pace.
+	const double Walked = FMath::Sqrt(FMath::Square(X - LastCameraX) + FMath::Square(Y - LastCameraY));
+	LastCameraX = X;
+	LastCameraY = Y;
+	const double Pace = DeltaSeconds > 1e-5 ? FMath::Clamp(Walked / DeltaSeconds / Forest::WalkSpeed, 0.0, 1.0) : 0.0;
+	StepAmount += (Pace - StepAmount) * FMath::Clamp(static_cast<double>(DeltaSeconds) * 7.0, 0.0, 1.0);
+	// One step is half a turn of the phase; a stride (two steps) is StrideCells long.
+	StepPhase = FMath::Fmod(StepPhase + Walked / FMath::Max(0.1f, StrideCells) * UE_DOUBLE_TWO_PI, UE_DOUBLE_TWO_PI * 64.0);
+
+	const double Time = GetWorld()->GetTimeSeconds();
+	const double Swing = FMath::Sin(StepPhase) * StepAmount;              // left, right
+	const double Thump = -FMath::Abs(FMath::Sin(StepPhase)) * StepAmount; // down on every footfall
+	const double Breath = FMath::Sin(Time * 1.5);
+
+	// Never quite still: breathing, a hand-held drift, and a tremor while held fast.
+	double Yaw = CameraYaw + FMath::PerlinNoise1D(static_cast<float>(Time * 0.55)) * 0.7 * Unsteadiness;
+	double Pitch = CameraPitch + MountPitch
+		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.47 + 31.0)) * 0.6 * Unsteadiness
+		+ Breath * 0.22 * Unsteadiness
+		+ FMath::Cos(StepPhase * 2.0) * 0.55 * StepAmount * BobScale;
+	double Roll = Swing * 1.4 * BobScale
+		+ FMath::Clamp(-CameraYawSpeed * 0.012, -3.0, 3.0)
+		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.4 + 77.0)) * 0.5 * Unsteadiness;
+	if (bStuck)
+	{
+		Yaw += FMath::PerlinNoise1D(static_cast<float>(Time * 11.0)) * 0.5;
+		Pitch += FMath::PerlinNoise1D(static_cast<float>(Time * 9.0 + 5.0)) * 0.4;
+	}
+
+	const FRotator CameraRotation(FMath::Clamp(Pitch, -85.0, 85.0), Yaw, Roll);
+	const FVector Sideways = FRotationMatrix(FRotator(0.0, CameraYaw, 0.0)).GetUnitAxis(EAxis::Y);
+	const FVector Location = GetActorLocation()
+		+ FVector(0.0, 0.0, CameraHeight + Thump * 4.5 * BobScale + Breath * 0.5 * Unsteadiness)
+		+ Sideways * (Swing * 2.4 * BobScale);
+	Camera->SetWorldLocationAndRotation(Location, CameraRotation);
+
+	// In thin mist the beam shows as a shaft. In thick mist the same lamp would throw back a solid white ball
+	// (it did), so the beam fades as the fog thickens and the lamp is left lighting only what it touches.
+	if (!Edge.IsValid())
+	{
+		for (TActorIterator<AForestWall> It(GetWorld()); It; ++It)
+		{
+			Edge = *It;
+			break;
+		}
+	}
+	const float Density = Edge.IsValid() ? Edge->GetFogDensity() : BeamFullDensity;
+	Torch->SetVolumetricScatteringIntensity(BeamStrength * FMath::Min(1.f, BeamFullDensity / FMath::Max(Density, 0.01f)));
 }
 
 void AForestWalker::HandlePlayer(const FForestPlayerPose& Pose)
@@ -274,6 +402,7 @@ void AForestWalker::Tick(float DeltaSeconds)
 	UForestLink* Link = GetLink(this);
 	if (!Link || !bHasWorld)
 	{
+		UpdateCamera(DeltaSeconds);
 		return;
 	}
 
@@ -306,4 +435,5 @@ void AForestWalker::Tick(float DeltaSeconds)
 	}
 
 	SyncActor();
+	UpdateCamera(DeltaSeconds);
 }

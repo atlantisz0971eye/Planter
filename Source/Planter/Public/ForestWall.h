@@ -67,6 +67,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0, ClampMax = 1))
 	float FogCollapse = 0.5f;
 
+	/** Volumetric fog: the lamp's beam and the shadows of trunks show in the mist. Costs GPU time. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	bool bVolumetricFog = true;
+
+	/** How far from the camera the fog is volumetric (beyond it, plain height fog of the same colour). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 1))
+	float VolumetricDistanceCells = 20.f;
+
+	/** Scales the volumetric fog's own glow so that thick fog settles on FogColorCalm. Found by eye. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FogGlow = 0.15f;
+
 	/** How fast the fog follows (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
 	float FogEaseSpeed = 2.5f;
@@ -84,12 +96,13 @@ public:
 
 	// ---------- ground ----------
 
-	/** Lit, two-sided; parameters "Color" (vector) and "Glow" (scalar). */
+	/** Forest litter, tiled on the ground mesh's UVs (which are in cells); vector parameter "Tint". */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UMaterialInterface> GroundMaterial;
 
+	/** Multiplies the ground texture: darker and a touch colder than the photographs it came from. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FLinearColor GroundColor = FLinearColor(0.03f, 0.036f, 0.03f);
+	FLinearColor GroundTint = FLinearColor(0.42f, 0.42f, 0.4f);
 
 	/** The ground reaches this far past the space's centre: far beyond anything the fog lets you see. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")

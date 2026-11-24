@@ -10,8 +10,11 @@
 #include "ForestWalker.generated.h"
 
 class AForestTrees;
+class AForestWall;
 class UCameraComponent;
 class UForestLink;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class USpotLightComponent;
 
 UCLASS()
@@ -26,9 +29,57 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Eye height in centimetres. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float EyeHeight = 160.f;
+	// ---------- the body-worn camera ----------
+	// The look is a wide-angle camera strapped to the chest (as in body-cam footage): low, wide, bent at the
+	// edges, never rigidly locked to where you aim, and with a small sensor's slow exposure.
+
+	/** Height of the lens in centimetres: the chest, not the eyes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	float CameraHeight = 135.f;
+
+	/** The unit hangs tilted a little toward the ground (degrees, negative = down). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	float MountPitch = -3.f;
+
+	/** How hard the camera is pulled toward where the body faces. Lower = lazier. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 1))
+	float CameraStiffness = 130.f;
+
+	/** How quickly the swing dies. Below about 2 * sqrt(stiffness) the camera overshoots and settles. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
+	float CameraDamping = 15.f;
+
+	/** Strength of the bob and sway of walking (1 = as designed, 0 = none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
+	float BobScale = 1.f;
+
+	/** Cells covered by one full stride (two steps). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0.1))
+	float StrideCells = 1.05f;
+
+	/** Strength of breathing and hand-held drift while standing (1 = as designed, 0 = none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
+	float Unsteadiness = 1.f;
+
+	/** Barrel distortion of the lens (0 = none). Set at begin play. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
+	float LensDistortion = 0.4f;
+
+	/** Darkest and brightest exposure the sensor will settle on (EV100). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	FVector2D ExposureRange = FVector2D(-0.5, 5.0);
+
+	/** How strongly the lamp's beam shows in thin mist. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
+	float BeamStrength = 0.35f;
+
+	/** Fog density up to which the beam shows at full strength; above it the beam fades in proportion. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0.01))
+	float BeamFullDensity = 2.f;
+
+	/** Post-process material with scalar parameters "Distortion" and "Zoom". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	TSoftObjectPtr<UMaterialInterface> LensMaterial;
 
 	/**
 	 * Turn speed for the mouse. The engine already scales raw mouse counts by 0.07 (AxisConfig in DefaultInput.ini),
@@ -89,8 +140,23 @@ private:
 	bool IsBlocked(const UForestLink& Link, double AtX, double AtY) const;
 	AForestTrees* FindTrees();
 	void SyncActor();
+	void UpdateCamera(float DeltaSeconds);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> LensMID;
+
+	/** Where the camera actually points (degrees), chasing the aim on a spring. */
+	double CameraYaw = 0.0;
+	double CameraPitch = 0.0;
+	double CameraYawSpeed = 0.0;
+	double CameraPitchSpeed = 0.0;
+	double StepPhase = 0.0;
+	double StepAmount = 0.0;
+	double LastCameraX = 0.5;
+	double LastCameraY = 0.5;
 
 	TWeakObjectPtr<AForestTrees> Trees;
+	TWeakObjectPtr<AForestWall> Edge;
 
 	/** Position in cells, heading in radians: exactly what goes into the pose. */
 	double X = 0.5;

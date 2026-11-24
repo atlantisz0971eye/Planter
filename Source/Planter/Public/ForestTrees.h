@@ -46,7 +46,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UStaticMesh> LimbMesh;
 
-	/** Reads per-instance custom data: 0 birth time, 1-3 lineage colour, 4 species hue, 5 wither time (0 = alive). */
+	/** The bark. Reads per-instance custom data (see NumTreeFloats in the .cpp); scalar parameters "Brightness", "TileCm". */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UMaterialInterface> TreeMaterial;
 
@@ -97,13 +97,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float MinLimbHeight = 235.f;
 
-	/** How much of the lineage hue survives (0 = grey). The forest is dark; only the hue tells the lineages apart. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
-	float ColorSaturation = 0.28f;
-
-	/** Overall darkness of the bark colour. */
+	/**
+	 * Lineage is told by the bark itself, not by a tint: wild trees are dark and mossy, the human's are a warm
+	 * reddish pine, the AI's are pale and a little too smooth. Mixed trees are in between. This only darkens it.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
-	float ColorBrightness = 0.2f;
+	float BarkBrightness = 0.6f;
+
+	/** Size of one repeat of the bark texture, in cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 10))
+	float BarkTileCm = 150.f;
 
 	/** Scenery trees are drawn this many cells around the walker, outside the edge of the space only. 0 turns them off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond", meta = (ClampMin = 0))
@@ -137,7 +140,10 @@ private:
 		FIntPoint Cell = FIntPoint::ZeroValue;
 		int32 Born = 0;
 		int32 Species = 0;
-		FLinearColor Lineage = FLinearColor::White;
+		/** Lineage shares from the server; they sum to 1. */
+		float Human = 0.f;
+		float Ai = 0.f;
+		float Wild = 1.f;
 		double BirthTime = 0.0;
 		/** 0 while alive. */
 		double DeathTime = 0.0;
@@ -169,6 +175,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BeyondMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BarkMID;
 
 	/** Tree i owns trunk instance i and limb instances i * LimbsPerTree onward. Instances are hidden, never removed. */
 	TArray<FTree> Trees;

@@ -14,22 +14,11 @@
 
 namespace
 {
-	constexpr int32 NumTreeFloats = 6;
+	/** Per-instance floats: 0 birth time, 1-3 lineage (human, AI, wild), 4 species hue, 5 wither time,
+	 *  6 girth and 7 length of this instance in cm (so the bark keeps its scale however the piece is stretched). */
+	constexpr int32 NumTreeFloats = 8;
 
 	const FTransform Hidden(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
-
-	/** Same lineage colours as the 2D client: human amber, AI blue-violet, wild green. */
-	FLinearColor LineageColor(const FForestCell& Cell)
-	{
-		const FVector3f Human(232.f, 160.f, 74.f);
-		const FVector3f Ai(122.f, 156.f, 255.f);
-		const FVector3f Wild(79.f, 154.f, 90.f);
-		const FVector3f Mix = Human * Cell.H + Ai * Cell.A + Wild * Cell.W;
-		return FLinearColor::FromSRGBColor(FColor(
-			static_cast<uint8>(FMath::Clamp(Mix.X, 0.f, 255.f)),
-			static_cast<uint8>(FMath::Clamp(Mix.Y, 0.f, 255.f)),
-			static_cast<uint8>(FMath::Clamp(Mix.Z, 0.f, 255.f))));
-	}
 
 	/** Slow at both ends. */
 	double Ease(double T)
@@ -73,11 +62,16 @@ namespace
 		const FPolygonGroupID Group = Description.CreatePolygonGroup();
 		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Bark");
 
+		TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+
 		FRandomStream Random(Seed);
 		const int32 Rings = Profile.Num();
+		// The seam column is doubled, so the bark's U can run from 0 to 1 once around.
+		const int32 Columns = Sides + 1;
 		TArray<FVertexID> Vertices;
-		TArray<FVector3f> Centres;
-		Vertices.Reserve(Rings * Sides);
+		TArray<FVector3f> Outwards;
+		TArray<FVector2f> Coordinates;
+		Vertices.Reserve(Rings * Columns);
 		for (int32 I = 0; I < Rings; ++I)
 		{
 			const float Height = static_cast<float>(Profile[I].X);
@@ -88,43 +82,51 @@ namespace
 				Bend * FMath::Sin(Height * UE_PI) * 50.f + Random.FRandRange(-Drift, Drift),
 				Random.FRandRange(-Drift, Drift),
 				(Height - 0.5f) * 100.f);
-			Centres.Add(Centre);
-			const float Twist = Random.FRand();
-			for (int32 S = 0; S < Sides; ++S)
+			float SeamRadius = 0.f;
+			for (int32 S = 0; S < Columns; ++S)
 			{
-				const float Angle = (S + Twist) / Sides * UE_TWO_PI;
-				const float Lumpy = Radius * Random.FRandRange(0.85f, 1.15f);
+				const float Angle = static_cast<float>(S) / Sides * UE_TWO_PI;
+				float Lumpy = Radius * Random.FRandRange(0.9f, 1.1f);
+				if (S == 0)
+				{
+					SeamRadius = Lumpy;
+				}
+				else if (S == Sides)
+				{
+					Lumpy = SeamRadius;
+				}
+				const FVector3f Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
 				const FVertexID Vertex = Description.CreateVertex();
-				Positions[Vertex] = Centre + FVector3f(FMath::Cos(Angle) * Lumpy, FMath::Sin(Angle) * Lumpy, 0.f);
+				Positions[Vertex] = Centre + Direction * Lumpy;
 				Vertices.Add(Vertex);
+				Outwards.Add(Direction);
+				// V runs down the trunk, like the texture.
+				Coordinates.Add(FVector2f(static_cast<float>(S) / Sides, 1.f - Height));
 			}
 		}
 
-		const auto AddTriangle = [&](FVertexID A, FVertexID B, FVertexID C, const FVector3f& Outward)
+		const auto AddTriangle = [&](int32 A, int32 B, int32 C)
 		{
-			const FVector3f Cross = FVector3f::CrossProduct(Positions[B] - Positions[A], Positions[C] - Positions[A]);
+			const FVector3f Cross = FVector3f::CrossProduct(Positions[Vertices[B]] - Positions[Vertices[A]], Positions[Vertices[C]] - Positions[Vertices[A]]);
 			if (Cross.SizeSquared() < 1e-4f)
 			{
 				return; // the profile closes to a point here
 			}
 			// Unreal's front faces wind so that this cross product points into the surface.
-			if (FVector3f::DotProduct(Cross, Outward) > 0.f)
+			if (FVector3f::DotProduct(Cross, Outwards[A] + Outwards[B] + Outwards[C]) > 0.f)
 			{
 				Swap(B, C);
 			}
-			// One normal per face: the facets are the look.
-			FVector3f Normal = Cross.GetSafeNormal();
-			if (FVector3f::DotProduct(Normal, Outward) < 0.f)
-			{
-				Normal = -Normal;
-			}
 			TArray<FVertexInstanceID> Corners;
-			for (const FVertexID Vertex : { A, B, C })
+			for (const int32 Index : { A, B, C })
 			{
-				const FVertexInstanceID Corner = Description.CreateVertexInstance(Vertex);
+				// Round, not faceted: the bark's normal map supplies the roughness now.
+				const FVector3f Normal = Outwards[Index];
+				const FVertexInstanceID Corner = Description.CreateVertexInstance(Vertices[Index]);
 				Normals[Corner] = Normal;
-				Tangents[Corner] = FVector3f::CrossProduct(Normal, FVector3f(0.f, 0.f, 1.f)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f(1.f, 0.f, 0.f));
-				BinormalSigns[Corner] = 1.f;
+				Tangents[Corner] = FVector3f(-Normal.Y, Normal.X, 0.f); // the way U increases, around the trunk
+				BinormalSigns[Corner] = -1.f;                          // V increases downward
+				UVs[Corner] = Coordinates[Index];
 				Corners.Add(Corner);
 			}
 			Description.CreateTriangle(Group, Corners);
@@ -134,14 +136,12 @@ namespace
 		{
 			for (int32 S = 0; S < Sides; ++S)
 			{
-				const FVertexID A = Vertices[I * Sides + S];
-				const FVertexID B = Vertices[I * Sides + (S + 1) % Sides];
-				const FVertexID C = Vertices[(I + 1) * Sides + S];
-				const FVertexID D = Vertices[(I + 1) * Sides + (S + 1) % Sides];
-				FVector3f Outward = (Positions[A] + Positions[B] + Positions[C] + Positions[D]) * 0.25f - (Centres[I] + Centres[I + 1]) * 0.5f;
-				Outward.Z = 0.f;
-				AddTriangle(A, B, D, Outward);
-				AddTriangle(A, D, C, Outward);
+				const int32 A = I * Columns + S;
+				const int32 B = I * Columns + S + 1;
+				const int32 C = (I + 1) * Columns + S;
+				const int32 D = (I + 1) * Columns + S + 1;
+				AddTriangle(A, B, D);
+				AddTriangle(A, D, C);
 			}
 		}
 
@@ -188,7 +188,7 @@ AForestTrees::AForestTrees()
 	BeyondTrunks->SetCastShadow(false);
 	BeyondLimbs->SetCastShadow(false);
 
-	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestTree.M_ForestTree")));
+	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestBark.M_ForestBark")));
 	BeyondMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
 }
 
@@ -202,13 +202,13 @@ void AForestTrees::BeginPlay()
 	{
 		// Flared at the root, thick through the body, narrowing toward the top (which the tip limb continues).
 		const FVector2D Profile[] = { {0.0, 1.0}, {0.04, 0.9}, {0.12, 0.8}, {0.3, 0.76}, {0.5, 0.7}, {0.7, 0.58}, {0.86, 0.44}, {1.0, 0.3} };
-		Trunk = BuildLathe(this, TEXT("GeneratedTrunk"), Profile, 7, 1871, 3.5f, 0.f);
+		Trunk = BuildLathe(this, TEXT("GeneratedTrunk"), Profile, 18, 1871, 3.5f, 0.f);
 	}
 	if (!Limb)
 	{
 		// A crooked branch that ends in a point.
 		const FVector2D Profile[] = { {0.0, 1.0}, {0.2, 0.8}, {0.45, 0.62}, {0.7, 0.4}, {0.88, 0.22}, {1.0, 0.0} };
-		Limb = BuildLathe(this, TEXT("GeneratedLimb"), Profile, 5, 4409, 5.f, 0.22f);
+		Limb = BuildLathe(this, TEXT("GeneratedLimb"), Profile, 9, 4409, 5.f, 0.22f);
 	}
 	Trunks->SetStaticMesh(Trunk);
 	BeyondTrunks->SetStaticMesh(Trunk);
@@ -217,8 +217,11 @@ void AForestTrees::BeginPlay()
 
 	if (UMaterialInterface* Material = TreeMaterial.LoadSynchronous())
 	{
-		Trunks->SetMaterial(0, Material);
-		Limbs->SetMaterial(0, Material);
+		BarkMID = UMaterialInstanceDynamic::Create(Material, this);
+		BarkMID->SetScalarParameterValue(TEXT("Brightness"), BarkBrightness);
+		BarkMID->SetScalarParameterValue(TEXT("TileCm"), BarkTileCm);
+		Trunks->SetMaterial(0, BarkMID);
+		Limbs->SetMaterial(0, BarkMID);
 	}
 	else
 	{
@@ -326,7 +329,9 @@ void AForestTrees::Plant(const FForestCell& Cell, double BirthTime, bool bFullSi
 	Tree.Cell = Key;
 	Tree.Born = Cell.Born;
 	Tree.Species = Cell.Species;
-	Tree.Lineage = LineageColor(Cell);
+	Tree.Human = Cell.H;
+	Tree.Ai = Cell.A;
+	Tree.Wild = Cell.W;
 	Tree.BirthTime = BirthTime;
 	Tree.DeathTime = 0.0;
 	Tree.ShownSize = ShownSize;
@@ -346,20 +351,27 @@ void AForestTrees::Kill(const FIntPoint& Cell, double Now)
 void AForestTrees::WriteData(int32 Index)
 {
 	const FTree& Tree = Trees[Index];
-	FLinearColor Color = Tree.Lineage.Desaturate(1.f - ColorSaturation) * ColorBrightness;
+	// The three bark families are blended by lineage in the material. A forgotten species turns toward the
+	// wild bark (dark, mossy) before its trees die.
+	float Human = Tree.Human;
+	float Ai = Tree.Ai;
+	float Wild = Tree.Wild;
 	if (Tree.Species != 0 && Forgotten.Contains(Tree.Species))
 	{
-		// A forgotten species fades to grey before its trees die.
-		Color = FMath::Lerp(Color, FLinearColor(0.04f, 0.04f, 0.04f), 0.75f);
+		Human *= 0.3f;
+		Ai *= 0.3f;
+		Wild = 1.f - Human - Ai;
 	}
 	const float* Hue = Tree.Species != 0 ? SpeciesHue.Find(Tree.Species) : nullptr;
-	const float Data[NumTreeFloats] = {
-		static_cast<float>(Tree.BirthTime), Color.R, Color.G, Color.B, Hue ? *Hue : -1.f, static_cast<float>(Tree.DeathTime) };
-	const TArrayView<const float> View = MakeArrayView(Data, NumTreeFloats);
-	Trunks->SetCustomData(Index, View, true);
-	for (int32 J = 0; J < LimbsPerTree; ++J)
+	// Floats 6 and 7 belong to WriteTransforms: leave them alone here.
+	const float Data[6] = { static_cast<float>(Tree.BirthTime), Human, Ai, Wild, Hue ? *Hue : -1.f, static_cast<float>(Tree.DeathTime) };
+	for (int32 F = 0; F < 6; ++F)
 	{
-		Limbs->SetCustomData(Index * LimbsPerTree + J, View, true);
+		Trunks->SetCustomDataValue(Index, F, Data[F], true);
+		for (int32 J = 0; J < LimbsPerTree; ++J)
+		{
+			Limbs->SetCustomDataValue(Index * LimbsPerTree + J, F, Data[F], true);
+		}
 	}
 }
 
@@ -450,10 +462,16 @@ void AForestTrees::WriteTransforms(int32 Index, double Now)
 	FTransform TreeLimbs[LimbsPerTree];
 	Shape(Tree.Cell, Tree.ShownSize, Grow, Alive, Trunk, TreeLimbs);
 
+	// Each piece tells the bark material how thick and how long it currently is (the meshes are 100 cm units).
 	Trunks->UpdateInstanceTransform(Index, Trunk, false, false, true);
+	Trunks->SetCustomDataValue(Index, 6, static_cast<float>(Trunk.GetScale3D().X * 100.0), false);
+	Trunks->SetCustomDataValue(Index, 7, static_cast<float>(Trunk.GetScale3D().Z * 100.0), false);
 	for (int32 J = 0; J < LimbsPerTree; ++J)
 	{
-		Limbs->UpdateInstanceTransform(Index * LimbsPerTree + J, TreeLimbs[J], false, false, true);
+		const int32 Limb = Index * LimbsPerTree + J;
+		Limbs->UpdateInstanceTransform(Limb, TreeLimbs[J], false, false, true);
+		Limbs->SetCustomDataValue(Limb, 6, static_cast<float>(TreeLimbs[J].GetScale3D().X * 100.0), false);
+		Limbs->SetCustomDataValue(Limb, 7, static_cast<float>(TreeLimbs[J].GetScale3D().Z * 100.0), false);
 	}
 }
 

@@ -32,7 +32,7 @@ AForestWall::AForestWall()
 	Mesh->SetCastShadow(false);
 
 	WallMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestWall.M_ForestWall")));
-	GroundMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
+	GroundMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestGround.M_ForestGround")));
 }
 
 void AForestWall::BeginPlay()
@@ -52,8 +52,7 @@ void AForestWall::BeginPlay()
 	if (UMaterialInterface* Material = GroundMaterial.LoadSynchronous())
 	{
 		GroundMID = UMaterialInstanceDynamic::Create(Material, this);
-		GroundMID->SetVectorParameterValue(TEXT("Color"), GroundColor);
-		GroundMID->SetScalarParameterValue(TEXT("Glow"), 0.f);
+		GroundMID->SetVectorParameterValue(TEXT("Tint"), GroundTint);
 	}
 	else
 	{
@@ -153,6 +152,12 @@ void AForestWall::UpdateFog(float DeltaSeconds)
 		Fog->SetFogHeightFalloff(0.001f);
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogMaxOpacity(1.f);
+		// Volumetric: the lamp's beam and the trunks' shadows show in the mist. Density still comes from the
+		// height fog, so the sight rule above holds; only where the fog's own light comes from changes.
+		Fog->SetVolumetricFog(bVolumetricFog);
+		Fog->SetVolumetricFogDistance(VolumetricDistanceCells * Forest::CellSize);
+		Fog->SetVolumetricFogScatteringDistribution(0.3f);
+		Fog->SetVolumetricFogExtinctionScale(1.f);
 	}
 
 	double SightCells = FogMaxSightCells;
@@ -204,7 +209,14 @@ void AForestWall::UpdateFog(float DeltaSeconds)
 	ShownDensity += (Wanted - ShownDensity) * FMath::Clamp(static_cast<double>(DeltaSeconds) * FogEaseSpeed, 0.0, 1.0);
 
 	Fog->SetFogDensity(static_cast<float>(ShownDensity));
-	Fog->SetFogInscatteringColor(FMath::Lerp(FogColorCollapse, FogColorCalm, static_cast<float>(Tight)));
+	const FLinearColor FogColor = FMath::Lerp(FogColorCollapse, FogColorCalm, static_cast<float>(Tight));
+	Fog->SetFogInscatteringColor(FogColor);
+	if (bVolumetricFog)
+	{
+		// Volumetric fog has no colour of its own, only light it scatters or emits. Emission is per length of
+		// fog, so it must rise with the density or thick fog would come out darker instead of the same grey.
+		Fog->SetVolumetricFogEmissive(FogColor * static_cast<float>(ShownDensity * FogGlow));
+	}
 }
 
 double AForestWall::ShownRadius(double Theta) const
