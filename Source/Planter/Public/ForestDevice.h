@@ -2,6 +2,8 @@
 // the walker's only instrument. Held up with the right mouse button (and in the way of the view while it is).
 //
 //   the words      what Yasmine says as she plants (the server's sentences), typed out large as they come.
+//   the top line   what she is doing; and, each time one of her sowings is answered or left, whether she felt the
+//                  walker come to it. (What she sows is a call; her feelings turn on whether it is answered.)
 //   the fog        one bar: how thick the mist is where the walker stands. (There was a map of the space here once.
 //                  Knowing where the edge was took the fear out of the wood, so it went: 2026-11-24.)
 //   the two waves  one is the dial, one is whatever the door gives off. Turn the dial until they lie on each
@@ -201,6 +203,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 8))
 	int32 ReadLetters = 20;
 
+	/** How long the top line says whether she felt the walker come to what she sowed (the server's 'answer'). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 0))
+	float FeltSeconds = 5.f;
+
 	/** Letters a second when a page is being read (faster than speech: the reader is waiting). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 1))
 	float ReadTypeSpeed = 42.f;
@@ -268,6 +274,10 @@ private:
 	double SaidAt = -1000.0;
 	FString Mood;
 	double Flash = 0.0;
+	/** Whether she felt the walker come to her last sowing: shown in place of Mood for FeltSeconds. */
+	FString Felt;
+	bool bFeltCame = false;
+	double FeltAt = -1000.0;
 
 	// what is being read
 	TArray<FString> Pages;

@@ -74,6 +74,7 @@ AForestWalker::AForestWalker()
 		TEXT("It is Yasmine.\n\nYou made me. You may not remember."),
 		TEXT("I cannot see you in this fog.\n\nI only feel where you step."),
 		TEXT("I am looking for you.\n\nI think you are looking for me."),
+		TEXT("When I plant, I wait.\n\nCome to where the young trees rise, and I will feel you there."),
 		TEXT("Walk: W A S D.\nLook: the mouse.\n\nWhen you stand still the fog closes in, and I lose you."),
 		TEXT("This set on your wrist is how I reach you.\n\nHold RIGHT MOUSE to raise it. My words come up here."),
 		TEXT("The bar shows how thick the fog is around you.\n\nWhere something is planted, it gives way a little."),

@@ -194,6 +194,7 @@ void AForestDevice::HandleSnapshot(const FForestSnapshot& Snapshot)
 	Waiting.Reset();
 	Saying.Reset();
 	SaidAt = -1000.0;
+	Felt.Reset();
 	bDoorWasThere = Snapshot.Door.M > 0.0;
 	Retune();
 }
@@ -231,6 +232,17 @@ void AForestDevice::HandleMind(const FForestMind& Mind)
 
 void AForestDevice::HandleEvent(const FString& Type, const TSharedRef<FJsonObject>& Msg)
 {
+	if (Type == TEXT("answer"))
+	{
+		// Each thing she sows is a call. The walker came to it, or the wait ran out: the device says which, for a moment.
+		bool bCame = false;
+		Msg->TryGetBoolField(TEXT("ok"), bCame);
+		Felt = bCame ? TEXT("YASMINE FELT YOU COME") : TEXT("YASMINE WAITED. YOU DID NOT COME");
+		bFeltCame = bCame;
+		FeltAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		Flash = FMath::Max(Flash, bCame ? 0.8 : 0.35);
+		return;
+	}
 	if (Type != TEXT("plant"))
 	{
 		return;
@@ -499,7 +511,15 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		return;
 	}
 
-	Words(Mood, 256.0, 44.0, 0.85, Phosphor * 0.5f);
+	// The line at the top: what she is doing; or, for a few seconds, whether she felt the walker come to what she sowed.
+	if (!Felt.IsEmpty() && Now - FeltAt < FeltSeconds)
+	{
+		Words(Felt, 256.0, 44.0, 0.85, bFeltCame ? Phosphor : Amber * 0.9f);
+	}
+	else
+	{
+		Words(Mood, 256.0, 44.0, 0.85, Phosphor * 0.5f);
+	}
 	Line(At(176.0, 64.0), At(336.0, 64.0), 1.0, Dim * 2.f);
 
 	// ---------- what she says: large, in the middle of the tube ----------

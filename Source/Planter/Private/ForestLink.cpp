@@ -554,7 +554,7 @@ void UForestLink::Dispatch(const FString& Text)
 		bEnded = true;
 		OnStateChanged.Broadcast();
 	}
-	else if (Type == TEXT("plant") || Type == TEXT("forage") || Type == TEXT("rescue"))
+	else if (Type == TEXT("plant") || Type == TEXT("forage") || Type == TEXT("rescue") || Type == TEXT("answer"))
 	{
 		if (Type == TEXT("plant"))
 		{
