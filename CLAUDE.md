@@ -145,6 +145,7 @@ Start-Process "E:\Unreal_Engine\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" -
 
 - **批量操作用 `ProgrammaticToolset.execute_tool_script`**：一段 Python（只能 import json/re/math/time 等）里用 `execute_tool("完整工具名", json字符串)` 连续调用，省很多来回。第一次用之前先调 `get_execution_environment`。
 - **属性名是小驼峰**（`fogDensity`、`bUnbound`、`serverUrl`），先 `ObjectTools.list_properties` 查，不要猜。`set_properties` 的 `values` 是 JSON **字符串**；结构体可以只给部分字段。颜色是 0–1 的 `{r,g,b,a}`。组件路径形如 `...PersistentLevel.DirectionalLight_0.LightComponent0`。
+- **导入资产的工具是有的**（2026-11-24 用户指出、已查到工具说明，还没实际跑过）：`editor_toolset.toolsets.static_mesh.StaticMeshTools.import_file`（`folder_path`、`asset_name`、`source_file` 绝对路径，可选 `import_materials` / `import_textures` / `combine_meshes`）和 `editor_toolset.toolsets.texture.TextureTools.import_file`。它们不在 `AssetTools` 里，之前只看了 `AssetTools` 就下结论说没有，是错的。带骨骼的模型能不能导还没查（看 `SkeletalMeshTools`）。
 - **没有“新建关卡”的工具**：`AssetTools.duplicate` 复制 `/Engine/Maps/Templates/Template_Default`，`save_assets` 之后才能 `load_level`。
 - **没有执行控制台命令的工具**（只有 `SearchCVars`）。要临时改 C++ 默认值可以对 CDO 设属性，例如 `/Script/Planter.Default__PlanterGameMode` 的 `serverUrl`（不保存，重启编辑器就还原）。
 - **截图**：`EditorAppToolset.CaptureEditorImage`（PIE 时能看到游戏画面）返回的 base64 太大，会被存到会话的 `tool-results` 文件里；用 PowerShell 取出 `"data"` 字段、`[Convert]::FromBase64String` 写成 PNG 再用 Read 看。`CaptureViewport` 必须给 `captureTransform`。
