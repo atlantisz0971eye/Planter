@@ -1,5 +1,7 @@
 #include "ForestDoor.h"
 
+#include "CableComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/StaticMesh.h"
@@ -9,7 +11,21 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	/** The same number in, the same 0..1 out. */
+	double Hash01(double N)
+	{
+		return FMath::Frac(FMath::Sin(N * 12.9898 + 4.1414) * 43758.5453);
+	}
+
+	double Smooth(double T)
+	{
+		T = FMath::Clamp(T, 0.0, 1.0);
+		return T * T * (3.0 - 2.0 * T);
+	}
+}
 
 AForestDoor::AForestDoor()
 {
@@ -19,58 +35,91 @@ AForestDoor::AForestDoor()
 	SetRootComponent(Root);
 	Root->SetMobility(EComponentMobility::Movable);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-
-	// The door is one cell wide and two cells tall; (x, y) from the server is the point under its opening.
-	// Local X is the way through the door, local Y runs along its width.
-	const double Cell = Forest::CellSize;
-	const double Thick = 14.0;
-	const double Half = Cell * 0.5;
-	const double Tall = Cell * 2.0;
-
-	const auto MakePart = [this](const TCHAR* Name, UStaticMesh* Mesh, const FVector& Location, const FVector& Size)
+	const auto MakeMesh = [this](const TCHAR* Name, USceneComponent* Parent)
 	{
 		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
-		Part->SetupAttachment(Root);
-		Part->SetStaticMesh(Mesh);
-		Part->SetRelativeLocation(Location);
-		// Engine basic shapes are 100 cm across.
-		Part->SetRelativeScale3D(Size / 100.0);
+		Part->SetupAttachment(Parent);
+		// Nothing here is solid: walking is decided by the server's rules, not by physics.
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetCanEverAffectNavigation(false);
 		return Part;
 	};
 
-	LeftPost = MakePart(TEXT("LeftPost"), Cube.Object, FVector(0.0, -(Half - Thick * 0.5), Tall * 0.5), FVector(Thick, Thick, Tall));
-	RightPost = MakePart(TEXT("RightPost"), Cube.Object, FVector(0.0, Half - Thick * 0.5, Tall * 0.5), FVector(Thick, Thick, Tall));
-	Lintel = MakePart(TEXT("Lintel"), Cube.Object, FVector(0.0, 0.0, Tall - Thick * 0.5), FVector(Thick, Cell, Thick));
-	// The black star hangs a little above the middle of the opening, as in the 2D drawing.
-	Star = MakePart(TEXT("Star"), Sphere.Object, FVector(0.0, 0.0, Tall * 0.55), FVector(Cell * 0.76));
+	// Local X is the way through the door (it is turned toward whoever is looking), local Y runs along its width.
+	Hang = CreateDefaultSubobject<USceneComponent>(TEXT("Hang"));
+	Hang->SetupAttachment(Root);
+	Door = MakeMesh(TEXT("Door"), Hang);
 
-	DoorMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
+	Stand = CreateDefaultSubobject<USceneComponent>(TEXT("Stand"));
+	Stand->SetupAttachment(Root);
+	Keeper = MakeMesh(TEXT("Keeper"), Stand);
+	Grip = CreateDefaultSubobject<USceneComponent>(TEXT("Grip"));
+	Grip->SetupAttachment(Stand);
+
+	Rope = CreateDefaultSubobject<UCableComponent>(TEXT("Rope"));
+	Rope->SetupAttachment(Grip);
+	Rope->bAttachStart = true;
+	Rope->bAttachEnd = true;
+	Rope->NumSegments = 12;
+	Rope->NumSides = 6;
+	Rope->CableWidth = 2.4f;
+	Rope->SolverIterations = 6;
+	Rope->TileMaterial = 4.f;
+	// A jump is not a pull: the rope is simply there too, hanging as it was. The swing comes from the door.
+	Rope->bResetAfterTeleport = true;
+	Rope->TeleportDistanceThreshold = 300.f;
+	Rope->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// The other sky's light, a little in front of the opening.
+	SkyLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("SkyLight"));
+	SkyLight->SetupAttachment(Hang);
+	SkyLight->SetRelativeLocation(FVector(45.0, 0.0, 125.0));
+	SkyLight->bUseInverseSquaredFalloff = false;
+	SkyLight->SetLightFalloffExponent(3.f);
+	SkyLight->SetAttenuationRadius(520.f);
+	SkyLight->SetIntensity(0.f);
+	SkyLight->SetCastShadows(true);
+	SkyLight->SetVolumetricScatteringIntensity(0.f);
+
+	KeeperMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Forest/Door/SM_Goblin.SM_Goblin")));
+	DoorMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Forest/Door/SM_CarcosaDoor.SM_CarcosaDoor")));
+	SolidMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
 }
 
 void AForestDoor::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (UMaterialInterface* Material = DoorMaterial.LoadSynchronous())
+	if (UStaticMesh* Mesh = DoorMesh.LoadSynchronous())
 	{
-		FrameMID = UMaterialInstanceDynamic::Create(Material, this);
-		FrameMID->SetVectorParameterValue(TEXT("Color"), FrameColor);
-		StarMID = UMaterialInstanceDynamic::Create(Material, this);
-		StarMID->SetVectorParameterValue(TEXT("Color"), StarColor);
-		StarMID->SetScalarParameterValue(TEXT("Glow"), 0.f);
-		LeftPost->SetMaterial(0, FrameMID);
-		RightPost->SetMaterial(0, FrameMID);
-		Lintel->SetMaterial(0, FrameMID);
-		Star->SetMaterial(0, StarMID);
+		Door->SetStaticMesh(Mesh);
 	}
 	else
 	{
-		UE_LOG(LogForest, Warning, TEXT("Door material %s is missing"), *DoorMaterial.ToString());
+		UE_LOG(LogForest, Warning, TEXT("Door mesh %s is missing"), *DoorMesh.ToString());
 	}
+	if (UStaticMesh* Mesh = KeeperMesh.LoadSynchronous())
+	{
+		Keeper->SetStaticMesh(Mesh);
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Keeper mesh %s is missing"), *KeeperMesh.ToString());
+	}
+	Dress();
+
+	// The mesh lifts its arm on its +Y side; mirrored, the arm is on the side the door is on.
+	const FVector Hand = FVector(GripOffset.X, -GripOffset.Y, GripOffset.Z) * KeeperScale;
+	Hang->SetRelativeLocation(FVector(0.0, 0.0, FloatHeight));
+	Stand->SetRelativeLocation(KeeperOffset);
+	Keeper->SetRelativeScale3D(FVector(KeeperScale, -KeeperScale, KeeperScale));
+	Grip->SetRelativeLocation(Hand);
+
+	Rope->SetAttachEndToComponent(Door);
+	Rope->EndLocation = RingOffset;
+	Rope->CableLength = static_cast<float>(FVector::Dist(KeeperOffset + Hand, FVector(0.0, 0.0, FloatHeight) + RingOffset) * RopeSlack);
+
+	SkyLight->SetLightColor(LightColor);
 
 	SetActorHiddenInGame(true);
 
@@ -91,6 +140,51 @@ void AForestDoor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+void AForestDoor::Dress()
+{
+	// Each slot keeps the material the mesh asset gives it; here it only gets its colours.
+	const auto Tint = [](UStaticMeshComponent* Part, const TCHAR* Slot) -> UMaterialInstanceDynamic*
+	{
+		const int32 Index = Part->GetMaterialIndex(FName(Slot));
+		return Index == INDEX_NONE ? nullptr : Part->CreateDynamicMaterialInstance(Index);
+	};
+	const auto Solid = [](UMaterialInstanceDynamic* MID, const FLinearColor& Color, float Glow)
+	{
+		if (MID)
+		{
+			MID->SetVectorParameterValue(TEXT("Color"), Color);
+			MID->SetScalarParameterValue(TEXT("Glow"), Glow);
+		}
+	};
+
+	if (UMaterialInstanceDynamic* Robe = Tint(Keeper, TEXT("CT_Robe")))
+	{
+		Robe->SetVectorParameterValue(TEXT("Color"), RobeColor);
+	}
+	MaskMID = Tint(Keeper, TEXT("CT_Mask"));
+	Solid(MaskMID, MaskColor, MaskGlow);
+	Solid(Tint(Keeper, TEXT("CT_Skin")), SkinColor, 0.f);
+	Solid(Tint(Keeper, TEXT("CT_Void")), FLinearColor(0.001f, 0.001f, 0.001f), 0.f);
+
+	if (UMaterialInstanceDynamic* Wood = Tint(Door, TEXT("CT_Wood")))
+	{
+		Wood->SetScalarParameterValue(TEXT("Brightness"), WoodBrightness);
+	}
+	Solid(Tint(Door, TEXT("CT_Iron")), FLinearColor(0.012f, 0.011f, 0.01f), 0.f);
+	SkyMID = Tint(Door, TEXT("CT_Sky"));
+	if (SkyMID)
+	{
+		SkyMID->SetScalarParameterValue(TEXT("Brightness"), 0.f);
+	}
+
+	if (UMaterialInterface* Material = SolidMaterial.LoadSynchronous())
+	{
+		UMaterialInstanceDynamic* RopeMID = UMaterialInstanceDynamic::Create(Material, this);
+		Solid(RopeMID, RopeColor, 0.f);
+		Rope->SetMaterial(0, RopeMID);
+	}
+}
+
 void AForestDoor::HandleSnapshot(const FForestSnapshot& Snapshot)
 {
 	if (bGhost)
@@ -102,7 +196,7 @@ void AForestDoor::HandleSnapshot(const FForestSnapshot& Snapshot)
 	HandleDoor(Snapshot.Door);
 }
 
-void AForestDoor::HandleDoor(const FForestDoor& Door)
+void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 {
 	if (bGhost)
 	{
@@ -111,60 +205,150 @@ void AForestDoor::HandleDoor(const FForestDoor& Door)
 
 	const bool bWasShown = Manifest > 0.0;
 
-	if (Door.bJumped && bWasShown)
+	if (InDoor.bJumped && bWasShown && bSeen)
 	{
-		// Leave a copy imploding where the door vanished from.
+		// What is left where it was: the keeper's shape for a few frames, and the opening shutting.
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (AForestDoor* Ghost = GetWorld()->SpawnActor<AForestDoor>(GetClass(), FTransform(GetActorRotation(), Forest::ToWorld(Door.JumpX, Door.JumpY)), Params))
+		if (AForestDoor* Ghost = GetWorld()->SpawnActor<AForestDoor>(GetClass(), FTransform(GetActorRotation(), GetActorLocation()), Params))
 		{
 			Ghost->bGhost = true;
 			Ghost->GhostStart = GetWorld()->GetTimeSeconds();
-			Ghost->GhostManifest = Manifest;
+			Ghost->Hang->SetRelativeTransform(Hang->GetRelativeTransform());
+			Ghost->Stand->SetRelativeTransform(Stand->GetRelativeTransform());
+			Ghost->Rope->SetVisibility(false);
 			Ghost->SetActorHiddenInGame(false);
 		}
 	}
 
-	Manifest = Door.M;
+	Manifest = InDoor.M;
 	if (Manifest <= 0.0)
 	{
+		bSeen = false;
 		SetActorHiddenInGame(true);
 		return;
 	}
 
-	Target = Forest::ToWorld(Door.X, Door.Y);
-	if (Door.bJumped || !bWasShown)
+	Target = Forest::ToWorld(InDoor.X, InDoor.Y);
+	if (InDoor.bJumped || !bWasShown)
 	{
-		// A jump (or a first appearance) is instant; only the imp's luring drift is a glide.
+		// A jump (or a first appearance) is instant. Only the lure is a walk.
 		SetActorLocation(Target);
-	}
-	SetActorHiddenInGame(false);
-}
-
-void AForestDoor::FacePlayer()
-{
-	if (const APlayerController* Controller = UGameplayStatics::GetPlayerController(this, 0))
-	{
-		FVector ViewLocation;
-		FRotator ViewRotation;
-		Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
-		const FVector ToViewer = ViewLocation - GetActorLocation();
-		if (!ToViewer.IsNearlyZero(1.0))
-		{
-			SetActorRotation(FRotator(0.0, FMath::RadiansToDegrees(FMath::Atan2(ToViewer.Y, ToViewer.X)), 0.0));
-		}
+		TurnToViewer(0.f, true);
+		Arrive();
 	}
 }
 
-void AForestDoor::Apply(double InManifest, double Now)
+void AForestDoor::Arrive()
 {
-	// Faint and small while it is only drawing near; the same slow flicker as the 2D door.
-	const double Flicker = 0.82 + 0.18 * FMath::Sin(Now / 0.34) * FMath::Sin(Now / 0.91);
-	SetActorScale3D(FVector(FMath::Lerp(0.25, 1.0, FMath::Clamp(InManifest, 0.0, 1.0))));
-	if (FrameMID)
+	// It is already there, and the door has not caught up with having moved.
+	const auto Either = []() { return FMath::RandBool() ? 1.0 : -1.0; };
+	SwingSpeed = FVector2D(Either() * FMath::FRandRange(0.6, 1.0), Either() * FMath::FRandRange(0.3, 0.7)) * ArrivalSwing;
+	Walking = 0.0;
+}
+
+bool AForestDoor::Glimpsed(double Now) const
+{
+	if (Manifest >= SteadyAt)
 	{
-		FrameMID->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(InManifest * Flicker * 3.0));
+		return true;
 	}
+	// Time is cut into stretches; each stretch holds one glimpse or none. The nearer m is to SteadyAt,
+	// the fewer stretches are empty and the longer the glimpse lasts.
+	const double Near = Manifest / SteadyAt;
+	const double Slot = Now / GlimpseEvery;
+	const double Index = FMath::FloorToDouble(Slot);
+	const double Along = Slot - Index;
+	if (Hash01(Index) > FMath::Lerp(0.35, 1.0, Near))
+	{
+		return false;
+	}
+	const double Length = FMath::Min(1.0, FMath::Lerp(GlimpseSeconds.X, GlimpseSeconds.Y, Near * Near) / GlimpseEvery);
+	const double Start = Hash01(Index * 7.0 + 3.0) * (1.0 - Length);
+	return Along >= Start && Along <= Start + Length;
+}
+
+void AForestDoor::TurnToViewer(float DeltaSeconds, bool bAtOnce)
+{
+	const APlayerController* Player = UGameplayStatics::GetPlayerController(this, 0);
+	if (!Player)
+	{
+		return;
+	}
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector ToViewer = ViewLocation - GetActorLocation();
+	if (ToViewer.IsNearlyZero(1.0))
+	{
+		return;
+	}
+	const FRotator Wanted(0.0, FMath::RadiansToDegrees(FMath::Atan2(ToViewer.Y, ToViewer.X)), 0.0);
+	SetActorRotation(bAtOnce ? Wanted : FMath::RInterpTo(GetActorRotation(), Wanted, DeltaSeconds, TurnSpeed));
+}
+
+void AForestDoor::Pose(float DeltaSeconds, double Now, const FVector& Velocity)
+{
+	const double Step = FMath::Min(static_cast<double>(DeltaSeconds), 0.05);
+	const FVector Local = GetActorRotation().UnrotateVector(Velocity);
+	const double Speed = Local.Size2D();
+	Walking = FMath::FInterpTo(Walking, Speed > 8.0 ? 1.0 : 0.0, Step, 5.0);
+
+	// The door: a slow pendulum. Dragged, its top trails behind the way it is pulled.
+	const FVector2D Trailing(-Local.Y * TrailPerSpeed, Local.X * TrailPerSpeed);
+	SwingSpeed += ((Trailing - Swing) * SwingStiffness - SwingSpeed * SwingDamping) * Step;
+	Swing += SwingSpeed * Step;
+	Swing.X = FMath::Clamp(Swing.X, -28.0, 28.0);
+	Swing.Y = FMath::Clamp(Swing.Y, -28.0, 28.0);
+	// It is never quite still.
+	const FVector2D Idle(1.4 * FMath::Sin(Now * 0.61), 1.0 * FMath::Sin(Now * 0.47 + 1.3));
+	Hang->SetRelativeLocationAndRotation(
+		FVector(0.0, 0.0, FloatHeight + BobHeight * FMath::Sin(Now * 0.8)),
+		FRotator(Swing.Y + Idle.Y, 0.0, Swing.X + Idle.X));
+
+	// The keeper. Walking: short quick steps, rocking from foot to foot, leaning the way it goes, and all the
+	// while turned to whoever is looking. Standing: it breathes.
+	Stride += Step * Speed / 26.0 * UE_DOUBLE_PI;
+	const FVector Way = Local.GetSafeNormal2D();
+	const double Lean = 7.0 * Walking;
+	Stand->SetRelativeLocationAndRotation(
+		KeeperOffset + FVector(0.0, 0.0, FMath::Abs(FMath::Sin(Stride)) * 3.0 * Walking),
+		FRotator(-Way.X * Lean, 0.0, Way.Y * Lean + 4.0 * FMath::Sin(Stride) * Walking + 1.2 * FMath::Sin(Now * 0.9)));
+	Keeper->SetRelativeScale3D(FVector(KeeperScale, -KeeperScale, KeeperScale * (1.0 + 0.012 * FMath::Sin(Now * 1.7))));
+}
+
+void AForestDoor::Shine(double Strength, double Now)
+{
+	// The same slow flicker as the 2D door.
+	const double Lit = Strength * (0.86 + 0.14 * FMath::Sin(Now / 0.34) * FMath::Sin(Now / 0.91));
+	if (SkyMID)
+	{
+		SkyMID->SetScalarParameterValue(TEXT("Brightness"), static_cast<float>(SkyBrightness * Lit));
+	}
+	SkyLight->SetIntensity(static_cast<float>(LightIntensity * Lit));
+}
+
+void AForestDoor::TickGhost(double Now)
+{
+	const double Age = Now - GhostStart;
+	const double T = Age / FMath::Max(0.01f, GhostSeconds);
+	if (T >= 1.0)
+	{
+		Destroy();
+		return;
+	}
+	Keeper->SetVisibility(Age < AfterimageSeconds);
+
+	// The opening shuts like an eye: the door narrows to a line of light, then the line shortens to nothing.
+	const double Wide = FMath::Max(0.012, 1.0 - Smooth(T / 0.55));
+	const double Tall = FMath::Max(0.01, 1.0 - Smooth((T - 0.45) / 0.55));
+	Door->SetRelativeScale3D(FVector(1.0, Wide, Tall));
+	Door->SetRelativeLocation(FVector(0.0, 0.0, (1.0 - Tall) * 118.0));
+	if (SkyMID)
+	{
+		SkyMID->SetScalarParameterValue(TEXT("Brightness"), static_cast<float>(SkyBrightness * (1.0 + 4.0 * T)));
+	}
+	SkyLight->SetIntensity(static_cast<float>(LightIntensity * 2.0 * (1.0 - T)));
 }
 
 void AForestDoor::Tick(float DeltaSeconds)
@@ -175,24 +359,38 @@ void AForestDoor::Tick(float DeltaSeconds)
 
 	if (bGhost)
 	{
-		const double Left = 1.0 - (Now - GhostStart) / FMath::Max(0.01f, GhostSeconds);
-		if (Left <= 0.0)
-		{
-			Destroy();
-			return;
-		}
-		Apply(GhostManifest * Left, Now);
-		SetActorScale3D(GetActorScale3D() * Left);
+		TickGhost(Now);
 		return;
 	}
-
 	if (Manifest <= 0.0)
 	{
 		return;
 	}
 
-	const FVector Location = GetActorLocation();
-	SetActorLocation(Location + (Target - Location) * FMath::Clamp(static_cast<double>(DeltaSeconds) * GlideSpeed, 0.0, 1.0));
-	FacePlayer();
-	Apply(Manifest, Now);
+	const FVector Before = GetActorLocation();
+	FVector After = FMath::VInterpConstantTo(Before, Target, DeltaSeconds, WalkCellsPerSecond * Forest::CellSize);
+	if (FVector::Dist2D(After, Target) > 4.0 * Forest::CellSize)
+	{
+		// Left far behind (a long hitch, a reconnect): be there.
+		After = Target;
+		Arrive();
+		SetActorLocation(After);
+		TurnToViewer(0.f, true);
+		Pose(DeltaSeconds, Now, FVector::ZeroVector);
+	}
+	else
+	{
+		SetActorLocation(After);
+		TurnToViewer(DeltaSeconds, false);
+		Pose(DeltaSeconds, Now, DeltaSeconds > UE_KINDA_SMALL_NUMBER ? (After - Before) / DeltaSeconds : FVector::ZeroVector);
+	}
+
+	const bool bNow = Glimpsed(Now);
+	if (bNow != bSeen)
+	{
+		bSeen = bNow;
+		SetActorHiddenInGame(!bSeen);
+	}
+	// Dimmer while it is still only arriving; full once the server would let it be walked through and beyond.
+	Shine(FMath::Lerp(0.55, 1.0, Smooth((Manifest - SteadyAt) / FMath::Max(0.01, 1.0 - SteadyAt))), Now);
 }

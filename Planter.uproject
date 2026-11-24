@@ -26,6 +26,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "CableComponent",
+			"Enabled": true
+		},
+		{
 			"Name": "ModelContextProtocol",
 			"Enabled": true
 		},

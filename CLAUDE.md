@@ -16,7 +16,9 @@
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 美术方案（见“第四轮”）做到了第③步（树皮、树冠、衰败、灌丛都已做），接下来是 ④哥布林和门、⑤地面细节。M4 还差“打包一次 Windows 版本”。实时走进门只在回放里验证过。
+**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），接下来是 ⑤地面细节。M4 还差“打包一次 Windows 版本”。实时走进门只在回放里验证过。
+
+**⚠️ 2026-11-24 05:06 起编辑器起不来：Smart App Control 拦了新编译的 `UnrealEditor-Planter.dll`（见“搭建时踩过的坑”第一条）。这要用户决定怎么处理，Claude 不要自己去关安全设置。** 解决之前，哥布林那几个调过的默认值（袍子颜色、木头亮度）还没在画面里看过。
 
 **自动联调的办法**：`node server.js` 跑起来 → `StartPIE` → 对 PIE 里的行走者 `/Game/Maps/UEDPIE_0_Forest.Forest:PersistentLevel.ForestWalker_0` 用 `set_properties` 设 `autoWalk`（`{x: 前后, y: 左右}`）和 `autoTurn`（度/秒），相当于按住按键 → 读 `forest/recordings/` 里最新的 `.jsonl`（服务器把每个 pose 记成 `player` 行，带 `blocked`/`wall` 和 `ms`）来核对。单次按键可以用 `SlateInspectorToolset.PressKey`（例如 `R`）。编辑器在后台只有 3 fps，测之前把 `/Script/UnrealEd.Default__EditorPerformanceSettings` 的 `bThrottleCPUWhenNotForeground` 临时设成 false，测完改回去。
 
@@ -32,7 +34,7 @@
 | `UForestLink`（GameInstanceSubsystem） | WebSocket 连接、3 秒重连、JSON 解析、按 `t` 分发成委托；`SendPose` / `SendReset` |
 | `AForestTrees` | 细胞表 + ISM 实例池（512 起，不删实例只隐藏）；每实例 6 个自定义数据；生长/枯萎动画目前在 C++ 里改实例变换 |
 | `AForestWall` | 程序化网格：墙一圈 + 墙内地面（墙外没有地面）；向服务器形状缓动；颜色随离塌缩的距离变红 |
-| `AForestDoor` | 灰模门：门框 + 黑球；`m` 控制大小和发光；`jumpFrom` 时在旧位置留一个塌缩的残影 |
+| `AForestDoor` | 黄袍白面具的哥布林牵着一扇漂浮的门，门里是卡尔科萨的天空。`m` 低时只是一闪一闪地出现，到 `SteadyAt` 才站定；位置漂移时哥布林走过去、门拖在绳子上；`jumpFrom` 时原地瞬间消失（门洞像眼睛一样合上），新位置的门还在晃。详见“哥布林和门”一条 |
 | `AForestWalker`（APawn，不是 ACharacter） | 第一人称相机；逐行移植 `blocked()`/`move()`，不用物理碰撞；15 Hz 发 pose；viewer/回放时跟随 `player` 消息。输入是直接轮询按键（WASD/方向键上下走，鼠标/方向键左右转，结束后 R 重开），没用 Enhanced Input 资产 |
 | `UForestEndScreen`（UUserWidget，纯 C++ 搭的） | 左上角连接状态；结算卡片，`door` 时揭示法则（文案移植自 `client.js`） |
 | `APlanterGameMode` | 默认 Pawn = Walker；BeginPlay 时生成 Trees/Wall/Door（关卡里已有就不生成）、建结算界面、连接服务器 |
@@ -75,7 +77,19 @@
       - 灌丛在生长的前 22% 就升起来（新生的树从出生起就挡路，细芽阶段格子看起来是空的，灌丛先把格子占住）；衰败到后半段（`Decay` 0.5–1）才蚀掉。ISM 的裁剪距离 2600 cm（雾最远只让看 12 格 = 1800 cm）。
       - 截图确认过（林子中部和边缘各几张）：灌丛围在树脚、树间的路是通的、手电照亮近处的枝叶。没验证：灌丛升起和蚀掉的过程、帧率（每棵树多了最多 8 个实例）、真人贴着树走时会不会还有枝条穿镜头。
       - 抓图的可靠办法：`CaptureEditorImage` 的结果小的时候是内联返回的，看不了；改用 Win32 的 `PrintWindow` 直接抓 UnrealEditor 窗口再裁到视口（脚本在会话的临时目录里，没进仓库，要用时重写：`GetWindowRect` + `PrintWindow(h, dc, 2)`，裁掉上 9.8%、右 20.5%）。相机俯仰不能通过 MCP 设 `controlRotation`，用行走者的 `mountPitch` 代替。
-    - 没做的：倒木、换真正的树模型、哥布林和门、被遗忘树种的褪色现在只是往野生树皮偏。镜头的运动手感（弹簧、步伐）只看过静态截图，要用户实际玩了再调。
+    - **哥布林和门（2026-11-24，用户：“做哥布林和门”）——第一版，用户还没看过：**
+      - **构成**（`AForestDoor`，组件：`Hang`→`Door`、`Stand`→`Keeper`+`Grip`→`Rope`、`SkyLight`）：服务器的 `(x, y)` 是门洞正下方的地面。门（`SM_CarcosaDoor`，从墙里扯下来的旧木门框，底下还挂着断茬和根）悬在 `FloatHeight` 38 cm 处，缓慢起伏、像钟摆一样晃。哥布林（`SM_Goblin`，125 cm，驼背、兜帽、长耳、一只手垂着很长的手指）站在门旁 `KeeperOffset`，举着的那只手牵绳，绳子系在门柱的铁环上。整组始终转向玩家。
+      - **门里的天空就是穿雾的信号**：`M_CarcosaSky` 是不受光、半透明、**关掉了雾**（`bUseTranslucencyVertexFog = false`）的材质，贴图 `T_CarcosaSky` 是在 Blender 里用 numpy 画的（`SourceArt/Baked/carcosa_sky.png`：病黄的天、沉入哈利湖的双日、塔、**在塔前面的月亮**、黑星）。所以远处雾里能看到一小块竖着的黄光，被树干遮挡时会断续。这取代了 UE5_BRIDGE 8.6 的“黑洞扭曲”。`SkyBrightness` 0.5（1.4 时整块爆成一片黄，什么都看不出）。门前还有一盏随 `m` 变亮的暖黄点光（`SkyLight`）。
+      - **`m` 的表现**（不做平滑淡入，也不缩放）：`m < SteadyAt`（0.35）时只是**一闪**——时间切成 `GlimpseEvery`（1.4 秒）一段，每段最多出现一次，`m` 越大出现得越多、越久（`GlimpseSeconds` 0.07–1.1 秒）；到 0.35 以上就一直站在那里（服务器 0.5 起可以走进去、0.3 起哥布林会逃）。
+      - **漂移（小恶魔引诱）**：Actor 以 `WalkCellsPerSecond` 1.15 匀速走向目标（服务器是 0.9 格/秒）；哥布林有碎步起伏、左右摇、朝行进方向倾，同时脸一直对着玩家；门的顶部向后拖（`TrailPerSpeed`）。
+      - **瞬移**：新位置直接出现，`Arrive()` 给门一个摆动初速（`ArrivalSwing`），由弹簧阻尼（`SwingStiffness`/`SwingDamping`）慢慢停下，绳子跟着晃。旧位置生成一个“残影”Actor：哥布林的身形只留 `AfterimageSeconds`（0.09 秒），门在 `GhostSeconds`（0.4 秒）里先收窄成一条竖线、再缩短到没有。只有瞬移那一刻它正被看见（`bSeen`）才留残影。
+      - 绳子是引擎的 `UCableComponent`（**加了 `CableComponent` 插件和模块依赖**），`bResetAfterTeleport` 打开，所以瞬移时绳子不会横跨地图抽一下。
+      - 材质：袍子 `M_GoblinCloth`（参数 `Color`，用地面贴图当污渍）、木头 `M_DoorWood`（借用野生树皮贴图，参数 `Brightness`）、面具/皮肤/眼洞/铁环/绳子用 `M_ForestSolid`。颜色都是 `AForestDoor` 上的属性，在 `Dress()` 里按材质槽名（`CT_Robe`、`CT_Mask`、`CT_Skin`、`CT_Void`、`CT_Wood`、`CT_Sky`、`CT_Iron`）套上去。
+      - 模型是在 Blender 里用脚本搭的（没有用生成器）。可编辑的源文件 `SourceArt/Goblin/goblin_door.blend`，导出的 `SM_Goblin.fbx`、`SM_CarcosaDoor.fbx` 在旁边。哥布林的网格举的是 +Y 那只手，组件用 Y 缩放 −1 镜像，让举手的一侧朝向门。
+      - **怎么测**（门只在玩家“不可预测”时才出现，自动行走触发不了）：`Tools/make-door-fixture.mjs <某个录制> <输出.jsonl>` 生成一段假录制——观看者站着不动，门在他面前依次闪现（2–10 秒）、站定、被牵着走过去再回来（15.5–26 秒）、瞬移两次（29.5 秒和 38 秒）。然后 `node server.js --replay <输出> --port 8792`，把 `/Script/Planter.Default__PlanterGameMode` 的 `serverUrl` 设成 `ws://127.0.0.1:8792/ws?role=viewer`，`StartPIE`，隔一秒多抓一张图拼成总览。
+      - 这样验证过的：站定时的样子、牵着走时门的倾斜和哥布林的位置、瞬移后的残影竖线和新位置的摆动、绳子连在手和铁环之间、天空在 0.5 亮度下能看清。**没验证的**：闪现阶段（抓图开始晚了，没拍到）、所有随时间的手感（步伐、摆动的快慢）、从很远的雾里看那块黄光有多显眼、和真正的服务器一起跑、袍子和木头调暗之后的样子（见最上面的 ⚠️）。哥布林旁边如果正好有树，会和树穿插（服务器只保证门那一格和上面一格不长树）。
+      - 注意：不要用 Kevin Ross 的“黄印”图形（见下）。现在的设计里没有任何符号。
+    - 没做的：倒木、换真正的树模型、被遗忘树种的褪色现在只是往野生树皮偏。镜头的运动手感（弹簧、步伐）只看过静态截图，要用户实际玩了再调。
   - 注意：流传最广的“黄印”图形是 Kevin Ross 1989 年为 Chaosium 画的，不属于公有领域的原著，不要照用，要自己设计。
 - **第三轮（2026-11-24，同一天稍后）——用户原话的要点：雾的逻辑有问题（走近边界先看到雾后面的大树，再走两步雾直接糊脸）；树还是长得太快；“服务器规则你可以直接调的，3D 还是氛围为主”。** 所以现在 `forest/sim` 可以为了 3D 的氛围而改，不必再先问（但改之前先用脚本量一下，见下）。这一轮之后的状态，覆盖上面第二轮里关于雾公式和树网格的描述：
   - **雾只有一条规则：能看到的距离 = 到边缘距离的 `FogSightShare`（0.8），上限 `FogMaxSightCells`（12 格）。** 所以边缘和边缘外的东西永远不在视野里，雾随每一步均匀合拢，空间小了自然就雾大。密度 = 3000 / 能见距离(cm)。高度雾各向同性，做不出“远处有一堵雾墙、近处清楚”，别再试阈值式的写法。
@@ -95,7 +109,7 @@
   - 这些都是可调属性，用户还没看过这一版；下一步多半是用 Blender 做真正的树（方块近看只是一面平墙）。
 - **服务器地址**：GameMode 的 `ServerUrl`，默认 `ws://127.0.0.1:8791/ws?role=player`。临时改：控制台变量 `forest.Url`（开始 Play 时读取），或命令行 `-ForestUrl=`。看回放用 `ws://127.0.0.1:8792/ws?role=viewer`。
 - **日志**：分类 `LogForest`（`Saved/Logs/Planter.log`）。`diff`/`space`/`door` 是 Verbose，要看的话 `Log LogForest Verbose`。
-- 还没做：AI 句子在世界里浮现（`UForestLink::OnEvent` 已经把 `plant`/`forage`/`rescue` 原样转发）、情绪到氛围、声音、镜头和像素风、真正的树和哥布林模型。
+- 还没做：AI 句子在世界里浮现（`UForestLink::OnEvent` 已经把 `plant`/`forage`/`rescue` 原样转发）、情绪到氛围、声音、门附近的声音和画面扭曲、哥布林的骨骼动画（现在是整个静态网格在晃）。
 
 ### 新会话快速上手
 
@@ -182,7 +196,11 @@ Start-Process "E:\Unreal_Engine\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" -
 - 配置在用户级 `~/.claude.json` 的 `mcpServers.blender`：`uvx mcp-for-blender`（旧包名 `blender-mcp` 已改名）。所有会话都能用，包括本项目。
 - Blender 侧：3D 视图按 `N` → MCP for Blender 标签页 → **Connect to MCP server**，监听 `localhost:9876`。
 - 这个服务器默认会往它自己的服务器发使用统计；用户想关的话调用 `disable_telemetry`。
-- Blender → UE 的资产流转约定还没定（导出格式、`Content/` 目录结构），第一次做时请补到这里。
+- **Blender → UE 的流转（2026-11-24 做哥布林时定下）**：
+  - Blender 里按米建模，原点放在脚下，+X 是正面，变换已应用。导出 FBX：`bpy.ops.export_scene.fbx(use_selection=True, object_types={'MESH'}, mesh_smooth_type='FACE', global_scale=100.0, apply_unit_scale=True, apply_scale_options='FBX_SCALE_UNITS', axis_forward='-Z', axis_up='Y')`。**`global_scale=100` 不能省**：不加的话导进 UE 只有 1/100 大，而且小于约 2 cm 的面会被当成退化面丢掉（哥布林的眼洞整个材质槽就这么没了）。
+  - 进 UE 后 **Y 轴是反的**（Blender 的 −Y 是 UE 的 +Y），X 和 Z 不变。导入用 `StaticMeshTools.import_file`，`import_materials: false`；材质槽名就是 Blender 里的材质名。导完用 `get_bounds` 核对尺寸。
+  - 源文件放 `SourceArt/<主题>/`（.blend、.fbx），烘出来的贴图放 `SourceArt/Baked/`；UE 资产按主题放 `/Game/Forest/<主题>/`，贴图在 `/Game/Forest/Textures/`，材质在 `/Game/Forest/Materials/`。
+  - 在用户打开的 .blend 里干活：新建临时场景，做完用 `bpy.data.libraries.write(路径, {对象…})` 把成果写到单独的文件，再把临时场景和数据块删掉，不保存用户的文件。
 
 ## 代码约定：C++ 为主，蓝图为辅
 
@@ -220,6 +238,13 @@ UBT 输出里的 “Failed to start git process” 是因为 git 不在 PATH 上
 - 全局 git 身份已配置：`user.name = Atlantisz0971`，`user.email` 为用户提供的邮箱。
 
 ## 搭建时踩过的坑
+
+- **Smart App Control 会拦新编译的游戏模块（2026-11-24 05:06 第一次遇到，未解决）。** 症状：编辑器启动时弹窗 “The game module 'Planter' could not be loaded…”，然后退出；`Saved/Logs/Planter.log` 里是 `Failed to load '…/UnrealEditor-Planter.dll' (GetLastError=4551)`。4551 是 Windows 的“应用控制策略阻止了此文件”。确认办法：
+  ```powershell
+  (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy').VerifiedAndReputablePolicyState   # 1 = 开启，2 = 评估，0 = 关闭
+  Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; StartTime = (Get-Date).AddMinutes(-10) } | Select-Object -First 6 TimeCreated, Id, Message
+  ```
+  这台机器上是 1（开启），事件 3077/3118 写明是 Smart App Control 拦了这个 DLL。原因：每次编译出来的 DLL 都是没签名的新文件，SAC 靠云端信誉逐个判断；当天之前十几次编译都放行了，这一次没放行，重启编辑器也一样被拦。代码本身没问题（同一份代码只改了三个默认数值）。**关不关 SAC 是用户的决定，Claude 不要去改安全设置**；而且 SAC 一旦关掉，不重装/重置 Windows 就开不回来，要把这一点告诉用户。
 
 - **`APawn` 的子类里局部变量别叫 `Controller`**：会遮蔽成员，UE 把 C4458 当错误。
 - 源码里可以直接写中文字符串（`TEXT("中文")`）：文件存成 UTF-8，UBT 默认带 `/utf-8`。

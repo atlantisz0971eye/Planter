@@ -13,7 +13,9 @@ public class Planter : ModuleRules
 		// WebSockets + Json: the link to the mind server. ProceduralMeshComponent: the wall. Slate: the end screen.
 		PrivateDependencyModuleNames.AddRange(new string[] { "WebSockets", "Json", "ProceduralMeshComponent", "Slate", "SlateCore",
 			// The generated trunk and limb meshes (ForestTrees.cpp)
-			"MeshDescription", "StaticMeshDescription" });
+			"MeshDescription", "StaticMeshDescription",
+			// The rope between the keeper's hand and the door (ForestDoor.cpp)
+			"CableComponent" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
