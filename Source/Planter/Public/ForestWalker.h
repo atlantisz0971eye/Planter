@@ -183,7 +183,7 @@ public:
 	float AutoTune = 0.f;
 
 	// ---------- the body ----------
-	// The walker has a body: a man in a black suit, white shirt, dark tie, black gloves. The camera is strapped to
+	// The walker has a body: a man in a black suit, white shirt, dark tie, bare hands. The camera is strapped to
 	// his chest, so what is seen of him is what a chest camera sees: his front and his legs when it tips down, an
 	// arm at the edge of the picture, and his shadow. His head is never seen by him (it would fill the picture
 	// when he looks up) but it is in the shadow. The parts are separate meshes (/Game/Forest/Body), stiff, moved
@@ -244,15 +244,17 @@ public:
 	FLinearColor SkinColor = FLinearColor(0.42f, 0.28f, 0.22f);
 
 	// ---------- being told ----------
-	// Before the first walk the device is lifted for the walker and held close, and says what there is to know,
-	// a page at a time (left mouse button, Space or Enter turns the page). Nothing moves until it has been read:
-	// the server is asked to wait, and starts the walk when the last page is turned.
+	// Before the first walk the device is lifted for the walker and held close, and Yasmine says what there is to
+	// know, a page at a time (left mouse button, Space or Enter turns the page). Nothing moves until it has been
+	// read: the server is asked to wait, and starts the walk when the last page is turned.
+	// She gives no errand. The walk is not about reaching the door: she is looking for the walker, and the walker
+	// for her. The door is only "something else in this wood".
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
 	bool bBrief = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
-	FString BriefingTitle = TEXT("BEFORE YOU WALK");
+	FString BriefingTitle = TEXT("YASMINE");
 
 	/** One entry is one page: at most nine lines of twenty letters (AForestDevice::ReadLetters). A line break is kept. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")

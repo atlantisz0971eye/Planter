@@ -13,6 +13,7 @@
 #include "ForestDoor.h"
 #include "ForestLink.h"
 #include "ForestWalker.h"
+#include "ForestWall.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace
@@ -41,11 +42,11 @@ namespace
 	/** What the kin is doing, in the device's few words. */
 	FString MoodWords(const FString& Mode)
 	{
-		if (Mode == TEXT("foraging")) return TEXT("IT IS THINKING");
-		if (Mode == TEXT("sowing")) return TEXT("IT IS PLANTING");
-		if (Mode == TEXT("rescuing")) return TEXT("IT IS COMING FOR YOU");
-		if (Mode == TEXT("breathing")) return TEXT("IT HOLDS THE WALL");
-		return TEXT("LISTENING");
+		if (Mode == TEXT("foraging")) return TEXT("YASMINE IS THINKING");
+		if (Mode == TEXT("sowing")) return TEXT("YASMINE IS PLANTING");
+		if (Mode == TEXT("rescuing")) return TEXT("YASMINE IS REACHING FOR YOU");
+		if (Mode == TEXT("breathing")) return TEXT("YASMINE HOLDS THE FOG BACK");
+		return TEXT("YASMINE IS LISTENING");
 	}
 
 	/** Breaks a sentence into lines of at most Letters letters, at spaces where it can. */
@@ -152,6 +153,8 @@ void AForestDevice::BeginPlay()
 	Solid(Tint(TEXT("CT_Trim")), TrimColor, 0.f);
 	Solid(Tint(TEXT("CT_Sleeve")), SleeveColor, 0.f);
 	Solid(Tint(TEXT("CT_Glove")), GloveColor, 0.f);
+	Solid(Tint(TEXT("CT_Skin")), SkinColor, 0.f);
+	Solid(Tint(TEXT("CT_Shirt")), CuffColor, 0.f);
 	LampMID = Tint(TEXT("CT_Lamp"));
 	Solid(LampMID, LampColor, 0.02f);
 	ScreenMID = Tint(TEXT("CT_Screen"));
@@ -191,7 +194,6 @@ void AForestDevice::HandleSnapshot(const FForestSnapshot& Snapshot)
 	Waiting.Reset();
 	Saying.Reset();
 	SaidAt = -1000.0;
-	Traced.Reset();
 	bDoorWasThere = Snapshot.Door.M > 0.0;
 	Retune();
 }
@@ -343,41 +345,6 @@ void AForestDevice::Listen(float DeltaSeconds)
 	Signal = FMath::FInterpTo(Signal, Pull * Tuned * Gain, static_cast<double>(DeltaSeconds), 6.0);
 }
 
-void AForestDevice::Sweep(double Now, float DeltaSeconds)
-{
-	const UForestLink* Link = TubeLink(this);
-	const FForestSpace* Space = Link ? &Link->GetSpace() : nullptr;
-	if (!Space || !Space->bValid || Space->R.Num() == 0 || bQuiet)
-	{
-		Traced.Reset();
-		return;
-	}
-	const int32 Count = Space->R.Num();
-	const auto Measure = [&](int32 Index)
-	{
-		return FMath::Max(0.0, Space->R[Index] + (TubeNoise(Index * 7.13 + FMath::FloorToDouble(Now * 3.0)) - 0.5) * 2.0 * TraceNoiseCells);
-	};
-	if (Traced.Num() != Count)
-	{
-		Traced.SetNum(Count);
-		for (int32 I = 0; I < Count; ++I)
-		{
-			Traced[I] = Measure(I);
-		}
-		SweepAt = 0.0;
-		SweepIndex = 0;
-		return;
-	}
-	// One point after another, once round in SweepSeconds: whatever the wall did since, the trace has not caught up.
-	SweepAt += DeltaSeconds / FMath::Max(0.2f, SweepSeconds) * Count;
-	while (SweepAt >= 1.0)
-	{
-		SweepAt -= 1.0;
-		SweepIndex = (SweepIndex + 1) % Count;
-		Traced[SweepIndex] = Measure(SweepIndex);
-	}
-}
-
 void AForestDevice::Drive(bool bRaise, double Notches, float DeltaSeconds)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -403,7 +370,22 @@ void AForestDevice::Drive(bool bRaise, double Notches, float DeltaSeconds)
 	// The dial turns whether or not anyone is looking at it.
 	Dial = FMath::Clamp(Dial + Notches * NotchSize, 0.0, 1.0);
 	Listen(DeltaSeconds);
-	Sweep(Now, DeltaSeconds);
+
+	// How far one can see, against the furthest one ever can.
+	if (!Edge.IsValid())
+	{
+		for (TActorIterator<AForestWall> It(GetWorld()); It; ++It)
+		{
+			Edge = *It;
+			break;
+		}
+	}
+	if (Edge.IsValid())
+	{
+		const double SightCells = 3000.0 / FMath::Max(0.01, static_cast<double>(Edge->GetFogDensity())) / Forest::CellSize;
+		const double Thick = 1.0 - FMath::Clamp(SightCells / FMath::Max(1.0, static_cast<double>(Edge->FogMaxSightCells)), 0.0, 1.0);
+		Fog = FMath::FInterpTo(Fog, Thick, static_cast<double>(DeltaSeconds), 2.0);
+	}
 
 	// The words: the next one starts once the last has been up a moment.
 	if (Waiting.Num() > 0 && (Saying.IsEmpty() || Now - SaidAt > 3.0 + Saying.Len() / FMath::Max(1.f, TypeSpeed)))
@@ -461,9 +443,6 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		}
 	};
 
-	const AForestWalker* Walker = Cast<AForestWalker>(GetOwner());
-	const UForestLink* Link = TubeLink(this);
-	const FForestSpace* Space = Link ? &Link->GetSpace() : nullptr;
 	const FLinearColor Dim = Phosphor * 0.16f;
 
 	// ---------- a page to be read: nothing else is on the tube ----------
@@ -520,98 +499,60 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		return;
 	}
 
-	// ---------- the trace ----------
-	const FVector2D Centre(256.0, 166.0);
-	const double Ring = 128.0;
-	const double PerCell = Ring / FMath::Max(4.f, RangeCells);
-	for (const double Cells : { 8.0, 16.0 })
-	{
-		const double Radius = Cells * PerCell;
-		if (Radius >= Ring)
-		{
-			continue;
-		}
-		for (int32 I = 0; I < 48; ++I)
-		{
-			const double A = I / 48.0 * UE_DOUBLE_TWO_PI;
-			const double B = (I + 1) / 48.0 * UE_DOUBLE_TWO_PI;
-			Line(At(Centre.X + FMath::Cos(A) * Radius, Centre.Y + FMath::Sin(A) * Radius), At(Centre.X + FMath::Cos(B) * Radius, Centre.Y + FMath::Sin(B) * Radius), 1.0, Dim);
-		}
-	}
-	Line(At(Centre.X - Ring, Centre.Y), At(Centre.X + Ring, Centre.Y), 1.0, Dim);
-	Line(At(Centre.X, Centre.Y - Ring), At(Centre.X, Centre.Y + Ring), 1.0, Dim);
+	Words(Mood, 256.0, 44.0, 0.85, Phosphor * 0.5f);
+	Line(At(176.0, 64.0), At(336.0, 64.0), 1.0, Dim * 2.f);
 
-	if (Walker && Space && Space->bValid && Traced.Num() == Space->R.Num() && Traced.Num() > 2)
-	{
-		const FVector2D Here = Walker->GetCellPosition();
-		const double Heading = Walker->GetHeading();
-		const FVector2D Ahead(FMath::Cos(Heading), FMath::Sin(Heading));
-		const FVector2D Right(-Ahead.Y, Ahead.X);
-		// Red as the space nears collapse, like everything else that knows.
-		const double Tight = FMath::Clamp((Space->REq - Space->Min) / 10.0, 0.0, 1.0);
-		const FLinearColor Edge = FMath::Lerp(Alarm, Phosphor, static_cast<float>(Tight));
-		const int32 Count = Traced.Num();
-		const auto Place = [&](int32 Index, bool& bInside)
-		{
-			const double Theta = static_cast<double>(Index) / Count * UE_DOUBLE_TWO_PI;
-			const FVector2D Off(Space->Cx + FMath::Cos(Theta) * Traced[Index] - Here.X, Space->Cy + FMath::Sin(Theta) * Traced[Index] - Here.Y);
-			// The walker faces up the tube.
-			FVector2D P(FVector2D::DotProduct(Off, Right) * PerCell, -FVector2D::DotProduct(Off, Ahead) * PerCell);
-			const double Far = P.Size();
-			bInside = Far <= Ring;
-			if (!bInside)
-			{
-				P *= Ring / Far; // beyond the tube's reach: it lies along the rim
-			}
-			return Centre + P;
-		};
-		for (int32 I = 0; I < Count; ++I)
-		{
-			bool bA = false;
-			bool bB = false;
-			const FVector2D A = Place(I, bA);
-			const FVector2D B = Place((I + 1) % Count, bB);
-			// The stretch the sweep has just passed is brightest; the rest has been fading since.
-			const double Age = static_cast<double>((SweepIndex - I + Count) % Count) / Count;
-			const float Bright = static_cast<float>((bA && bB ? 1.0 : 0.35) * FMath::Lerp(1.0, 0.45, Age));
-			Line(At(A.X, A.Y), At(B.X, B.Y), 2.2, Edge * Bright);
-		}
-		bool bIn = false;
-		const FVector2D Beam2 = Place(SweepIndex, bIn);
-		Line(At(Centre.X, Centre.Y), At(Beam2.X, Beam2.Y), 1.0, Phosphor * 0.35f);
-	}
-	else
-	{
-		Words(TEXT("NO TRACE"), Centre.X, Centre.Y - 40.0, 1.0, Dim * 3.f);
-	}
-	// The walker: a mark in the middle, pointing the way they face.
-	Line(At(Centre.X, Centre.Y - 9.0), At(Centre.X - 6.0, Centre.Y + 6.0), 2.0, Phosphor);
-	Line(At(Centre.X, Centre.Y - 9.0), At(Centre.X + 6.0, Centre.Y + 6.0), 2.0, Phosphor);
-	Line(At(Centre.X - 6.0, Centre.Y + 6.0), At(Centre.X + 6.0, Centre.Y + 6.0), 2.0, Phosphor);
-
-	Words(Mood, 256.0, 30.0, 0.8, Phosphor * 0.5f);
-
-	// ---------- the words ----------
-	if (!Saying.IsEmpty())
+	// ---------- what she says: large, in the middle of the tube ----------
+	if (!Saying.IsEmpty() && Font)
 	{
 		const int32 Typed = FMath::Clamp(FMath::FloorToInt32((Now - SaidAt) * TypeSpeed), 0, Saying.Len());
 		TArray<FString> Lines;
-		Wrap(Saying.Left(Typed), LineLetters, Lines);
+		Wrap(Saying, ReadLetters, Lines);
+		// (A sentence too long for the tube loses its beginning, not its end.)
+		const int32 Most = 6;
+		int32 Skipped = 0;
+		while (Lines.Num() > Most)
+		{
+			Skipped += Lines[0].Len() + 1;
+			Lines.RemoveAt(0);
+		}
 		const bool bFresh = Now - SaidAt < FreshSeconds;
 		const FLinearColor Ink = (bUrgent ? Amber : Phosphor) * (bFresh ? 1.f : 0.4f);
-		const int32 Shown = FMath::Min(3, Lines.Num());
-		for (int32 I = 0; I < Shown; ++I)
+		const FVector2D Scale(WordScale * ReadScale * Unit, WordScale * ReadScale * Unit);
+		const double Pitch = 19.5 * ReadScale;
+		double Y = 190.0 - (Lines.Num() - 1) * Pitch * 0.5;
+		int32 Left = Typed - Skipped;
+		for (const FString& Whole : Lines)
 		{
-			FString Text = Lines[Lines.Num() - Shown + I];
-			// The mark that types: only on the last line, only while it is still typing or just after.
-			if (I == Shown - 1 && Typed < Saying.Len() && FMath::Fmod(Now * 6.0, 2.0) < 1.0)
+			if (Left <= 0)
 			{
-				Text += TEXT("_");
+				break;
 			}
-			Words(Text, 256.0, 312.0 + I * 24.0, WordScale, Ink);
+			const FVector2D Size = Canvas->K2_TextSize(Font, Whole, Scale);
+			FString Shown = Whole.Left(Left);
+			if (Left < Whole.Len() && FMath::Fmod(Now * 6.0, 2.0) < 1.0)
+			{
+				Shown += TEXT("_");
+			}
+			Canvas->K2_DrawText(Font, Shown, FVector2D(256.0 * Unit - Size.X * 0.5, Y * Unit), Scale, Ink, 0.f, FLinearColor::Black, FVector2D::ZeroVector, false, true, false, FLinearColor::Black);
+			Left -= Whole.Len() + 1;
+			Y += Pitch;
 		}
 	}
 
+	// ---------- the fog: one bar ----------
+	{
+		const int32 Cells = 22;
+		const int32 Lit = bQuiet ? 0 : FMath::RoundToInt32(Fog * Cells);
+		// It goes red as the last of the sight goes.
+		const FLinearColor Full = FMath::Lerp(Phosphor, Alarm, static_cast<float>(FMath::Clamp((Fog - 0.6) / 0.3, 0.0, 1.0)));
+		for (int32 I = 0; I < Cells; ++I)
+		{
+			const double X = 256.0 + (I - (Cells - 1) * 0.5) * 11.0;
+			Line(At(X, 328.0), At(X, 346.0), 6.0, I < Lit ? Full : Dim);
+		}
+		Words(TEXT("FOG"), 256.0, 362.0, 0.7, Phosphor * 0.45f);
+	}
 	// ---------- the two waves ----------
 	const double Mid = 410.0;
 	const double Left = 112.0;

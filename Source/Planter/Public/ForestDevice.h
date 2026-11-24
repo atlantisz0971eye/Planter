@@ -1,9 +1,9 @@
 // The device on the walker's wrist: an old instrument with a round tube for a screen. It is the kin's voice and
 // the walker's only instrument. Held up with the right mouse button (and in the way of the view while it is).
 //
-//   the trace      the shape and size of the space, as a slow sweep rebuilds it: where the fog ends, roughly.
-//                  The walker is the mark in the middle, facing up.
-//   the words      what the kin says as it plants (the server's sentences), typed out as they come.
+//   the words      what Yasmine says as she plants (the server's sentences), typed out large as they come.
+//   the fog        one bar: how thick the mist is where the walker stands. (There was a map of the space here once.
+//                  Knowing where the edge was took the fear out of the wood, so it went: 2026-11-24.)
 //   the two waves  one is the dial, one is whatever the door gives off. Turn the dial until they lie on each
 //                  other; then the row of marks under them shows how straight the walker is facing the door.
 //                  It gives a direction, never a distance, and the door's note changes each time it jumps.
@@ -18,6 +18,7 @@
 #include "ForestDevice.generated.h"
 
 class AForestDoor;
+class AForestWall;
 class FJsonObject;
 class UCanvas;
 class UCanvasRenderTarget2D;
@@ -119,7 +120,7 @@ public:
 
 	// ---------- how it looks ----------
 
-	/** Material slots CT_Case, CT_Trim, CT_Screen, CT_Sleeve, CT_Glove, CT_Lamp. Forearm along +X, screen facing +Z. */
+	/** Material slots CT_Case, CT_Trim, CT_Screen, CT_Sleeve, CT_Glove, CT_Lamp, CT_Skin, CT_Shirt. Forearm along +X, screen facing +Z. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	TSoftObjectPtr<UStaticMesh> DeviceMesh;
 
@@ -133,8 +134,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	FLinearColor SleeveColor = FLinearColor(0.006f, 0.006f, 0.007f);
 
+	/** The strap under the case. (The slot is still called CT_Glove: it was a glove once.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	FLinearColor GloveColor = FLinearColor(0.018f, 0.015f, 0.012f);
+
+	/**
+	 * The hand is bare, and a white cuff shows at the wrist. Darker than the body's own skin colour: this hand is a
+	 * palm's width from the lamp and the tube, and at the body's colour it burnt out to cream.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
+	FLinearColor SkinColor = FLinearColor(0.22f, 0.14f, 0.105f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
+	FLinearColor CuffColor = FLinearColor(0.34f, 0.34f, 0.32f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
 	FLinearColor LampColor = FLinearColor(0.4f, 0.17f, 0.02f);
@@ -153,20 +165,6 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look", meta = (ClampMin = 5, ClampMax = 60))
 	float ScreenHz = 30.f;
-
-	// ---------- the trace of the space ----------
-
-	/** The edge of the tube's ring is this many cells from the walker. (The space starts 16 across the radius.) */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Trace", meta = (ClampMin = 4))
-	float RangeCells = 22.f;
-
-	/** The sweep takes this long to go once round: the trace is always a little out of date, and it shows. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Trace", meta = (ClampMin = 0.2))
-	float SweepSeconds = 2.4f;
-
-	/** How unsure each measured point is, in cells. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Trace", meta = (ClampMin = 0))
-	float TraceNoiseCells = 0.5f;
 
 	// ---------- the dial ----------
 
@@ -196,7 +194,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 8))
 	int32 LineLetters = 26;
 
-	/** A page to be read is set larger than what the kin says in passing: so many times WordScale, and so many letters to a line. */
+	/** Pages to be read, and what Yasmine says, are set large: so many times WordScale, and so many letters to a line. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Words", meta = (ClampMin = 0.5))
 	float ReadScale = 1.75f;
 
@@ -230,7 +228,6 @@ private:
 	void HandleMind(const FForestMind& Mind);
 	void HandleEvent(const FString& Type, const TSharedRef<FJsonObject>& Msg);
 	void Listen(float DeltaSeconds);
-	void Sweep(double Now, float DeltaSeconds);
 	void Retune();
 
 	UPROPERTY(Transient)
@@ -247,10 +244,9 @@ private:
 	double Raise = 0.0;
 	double SinceDraw = 0.0;
 
-	// the trace: the radii as last measured, and how far round the sweep is
-	TArray<double> Traced;
-	double SweepAt = 0.0;
-	int32 SweepIndex = 0;
+	/** How thick the fog is where the walker stands, 0 (as far as one ever sees) .. 1 (nothing), eased. */
+	double Fog = 0.0;
+	TWeakObjectPtr<AForestWall> Edge;
 
 	// the dial (both can be read and set on the live device, for testing: put Dial on Note and it is tuned)
 	UPROPERTY(EditAnywhere, Transient, Category = "Forest|Debug")

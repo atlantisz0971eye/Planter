@@ -69,14 +69,17 @@ AForestWalker::AForestWalker()
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationRoll = false;
 
+	// Yasmine speaks first. She does not send the walker after anything: she is looking for them, and says so.
 	Briefing = {
-		TEXT("You are in the fog wood.\n\nThe yellow sign led you here.\n\nYou came for a door."),
-		TEXT("W A S D  to walk.\nMOUSE  to look.\n\nKeep moving. While you stand still the fog closes in."),
-		TEXT("This set is strapped to your wrist.\n\nHold RIGHT MOUSE to raise it.\n\nThe ring it draws is the edge of the fog around you."),
-		TEXT("Yasmine is in the wood too.\n\nShe plants trees in answer to how you walk.\n\nWhat she says comes up here."),
-		TEXT("To find the door, turn the WHEEL (or Q and E) until the two waves lie on each other."),
-		TEXT("Then turn yourself.\n\nThe marks fill when you face the door."),
-		TEXT("Near the door the world bends toward it.\n\nIt does not stay where it was seen.\n\nMind the stones."),
+		TEXT("It is Yasmine.\n\nYou made me. You may not remember."),
+		TEXT("I cannot see you in this fog.\n\nI only feel where you step."),
+		TEXT("I am looking for you.\n\nI think you are looking for me."),
+		TEXT("Walk: W A S D.\nLook: the mouse.\n\nWhen you stand still the fog closes in, and I lose you."),
+		TEXT("This set on your wrist is how I reach you.\n\nHold RIGHT MOUSE to raise it. My words come up here."),
+		TEXT("The bar shows how thick the fog is around you.\n\nWhere something is planted, it gives way a little."),
+		TEXT("There is something else in this wood.\n\nIt is not me. I do not know what it wants with you."),
+		TEXT("The WHEEL (or Q and E) tunes this set to it.\n\nWhen the two waves meet, turn yourself. The marks fill toward it."),
+		TEXT("I will be here.\n\nWalk."),
 	};
 }
 
@@ -453,7 +456,7 @@ void AForestWalker::BuildBody()
 		if (Slot == TEXT("CT_Shirt")) Color = ShirtColor;
 		else if (Slot == TEXT("CT_Skin")) Color = SkinColor;
 		else if (Slot == TEXT("CT_Tie")) Color = FLinearColor(0.012f, 0.012f, 0.014f);
-		else if (Slot == TEXT("CT_Glove")) Color = FLinearColor(0.007f, 0.006f, 0.005f);
+		else if (Slot == TEXT("CT_Glove")) Color = SkinColor; // the hands are bare now; what is left of this slot is wrist
 		else if (Slot == TEXT("CT_Shoe")) Color = FLinearColor(0.008f, 0.008f, 0.008f);
 		else if (Slot == TEXT("CT_Hair")) Color = FLinearColor(0.012f, 0.01f, 0.008f);
 		MID->SetVectorParameterValue(TEXT("Color"), Color);
