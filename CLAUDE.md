@@ -16,7 +16,7 @@
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），⑤地面细节（起伏、水滩、石头）的第一版也做了。五步都有了第一版；门按用户的反馈做了第二版（靠画面扭曲找门，见“门的第二版”）；之后加了腕上的终端、绊倒和涉水，游戏改成英文（见“腕上的终端”一条）。都等用户玩过再调。M4 还差“打包一次 Windows 版本”。
+**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），⑤地面细节（起伏、水滩、石头）的第一版也做了。五步都有了第一版；门按用户的反馈做了第二版（靠画面扭曲找门，见“门的第二版”）；之后加了腕上的终端、绊倒和涉水，游戏改成英文（见“腕上的终端”一条）；再之后是进门后的结局（“叙事和结局”）和主角的身体（“主角的身体”）。都等用户玩过再调。M4 还差“打包一次 Windows 版本”。
 
 （2026-11-24 05:06 编辑器曾因 Smart App Control 拦截新编译的模块而起不来；用户当天自己把 SAC 关掉了，之后正常。见“搭建时踩过的坑”第一条。）
 
@@ -36,7 +36,7 @@
 | `AForestTrees` | 细胞表 + ISM 实例池（512 起，不删实例只隐藏）；每实例 6 个自定义数据；生长/枯萎动画目前在 C++ 里改实例变换 |
 | `AForestWall` | 驱动雾（见第二、三轮）；旧的可见墙留作调试（`bShowWall`）。地面已经搬到 `AForestGround` |
 | `AForestDoor` | 黄袍白面具的哥布林牵着一扇漂浮的门，门里是卡尔科萨的天空（按视线方向实时算的，远处不发光；见“门的第二版”）。`m` 低时只是一闪一闪地出现，到 `SteadyAt` 才站定；位置漂移时哥布林走过去、门拖在绳子上；`jumpFrom` 时原地瞬间消失（门洞像眼睛一样合上），新位置的门还在晃。详见“哥布林和门”一条 |
-| `AForestWalker`（APawn，不是 ACharacter） | 第一人称相机；逐行移植 `blocked()`/`move()`，不用物理碰撞；15 Hz 发 pose；viewer/回放时跟随 `player` 消息。输入是直接轮询按键（WASD/方向键上下走，鼠标/方向键左右转，结束后 R 重开），没用 Enhanced Input 资产。`UpdateWarp`：画面朝门的方位弯曲，越近越强——这是找门的方式 |
+| `AForestWalker`（APawn，不是 ACharacter） | 第一人称相机；逐行移植 `blocked()`/`move()`，不用物理碰撞；15 Hz 发 pose；viewer/回放时跟随 `player` 消息。输入是直接轮询按键（WASD/方向键上下走，鼠标/方向键左右转，结束后 R 重开），没用 Enhanced Input 资产。`UpdateWarp`：画面朝门的方位弯曲，越近越强——这是找门的方式。`BuildBody`/`UpdateBody`：主角的身体（黑西装），见“主角的身体”一条 |
 | `AForestDevice` | 腕上的终端：右键抬起；圆屏上画空间的轮廓、AI 说的话、调频找门的两条波。见“腕上的终端”一条 |
 | `AForestEnding` | 门后的砖房间：把行走者带进去，挂起天花板上的树和毛线，放出 Yasmine，把她最后的话送到终端。见“叙事和结局”一条 |
 | `AForestYasmine` | Yasmine 的身体：从用户之前的项目移植来的、由“血肉房间”聚成的人形和头顶的眼睛 |
@@ -123,9 +123,18 @@
         - **天花板**：`AForestTrees::Hang` 把走进门那一刻还活着的每棵树缩小、翻过来挂在天花板上，位置和森林里一一对应（整片空间刚好铺满天花板，比例自动算）；`AForestEnding::LayYarn` 沿着主角整场走过的路（`AForestWalker::GetTrail`，每半格记一个点）拉一根下垂的毛线。用户说这部分“做完以后可以再调”。
         - **Yasmine 的身体 `AForestYasmine`**：用户之前的项目 `F:\ANTs`（“Night, 8looming Jasmine”）里**没有三维模型文件**，她的身体在那边是代码生成的：一副骨架、按“身体长出来的顺序”分布在骨头上的一组点、每个点上一个带血管的“血肉房间”，头顶一只眼睛（`web/human.js`、`web/bodymodel.js`、`app/src/shaders/flesh.js`、`eye.js`）。这里是把那套定义原样移植过来（骨架比例、分区、点的排布、手臂的缓慢摆动、房间的漂移都是原来的数），不是另做了一个模型。房间数 = 40 + 3 × 她这一局长出的概念数（`mind.nodes`，一局长走下来大约 90 → 310 个房间；原作里 40 个是瘦的、300 个是饱满的）。她始终转向主角，眼睛看着主角，进房间后用 7 秒从核心到四肢一个个房间聚起来。材质 `M_YasmineFlesh`（Custom 节点：肉色、血管、沿血管搏动的血，移植自原着色器的颜色部分）和 `M_YasmineEye`（巩膜、虹膜纤维、瞳孔、眼睑）。原作里只有她“状态好”时房间才聚成人形；这里她总是人形，因为这是相见。
         - **她的话**：服务器在 `over`（`door`）之后调一次语言模型（`sim/llm.js` 的 `epilogue`：给它她的身份、房间里的情形、用户的概念文字原文、这一局的统计和她最后说过的几句话，要求只用给出的事实、不许诺不希望），几秒后发一条新消息 `epilogue`（协议里加了这一行，也挂在 `over.epilogue` 上给后来的客户端）。没配密钥或模型失败时用统计数字拼几句。UE 收到后等她聚完（`SpeakAfter` 6 秒）把每句话送进终端（`AForestDevice::Say`），主角抬手看。
-      - **主角穿黑西装**（用户：有点像《双峰》里的 Dale Cooper）：第一人称下只看得到袖子，所以目前只是把终端那只手臂的袖子改成了黑色。白衬衫袖口、不戴手套的手、整个人的模型都还没做（只有出现镜子、影子或第三人称镜头时才需要整个人）。只借“黑西装”这个造型，不要做成那个角色或演员的样子。
+      - **主角穿黑西装**（用户：有点像《双峰》里的 Dale Cooper）：终端那只手臂的袖子是黑的；整个人的模型后来也做了，见下面“主角的身体”一条。只借“黑西装”这个造型，不要做成那个角色或演员的样子。
       - **怎么测**：`Tools/make-ending-fixture.mjs`（一段 12 秒的乱走，然后 `over: door`，再过 3.5 秒 `epilogue`）。回放里观看者也能在房间里走动。
       - 这样验证过的：进门后房间、灯、天花板上的树和毛线、Yasmine 聚成人形和眼睛、终端上出现她的话、黑袖子，都在回放里截图看过；服务器的 `epilogue` 用假数据跑过（走的是没有密钥的那条路）。**没验证的**：真的走进门触发这一切（只在回放里触发过）；**真正调用 DeepSeek 生成的那段话没跑过**，不知道它写得怎么样、会不会超出终端的三行；她聚起来的过程和摆动；从房间按 R 回到森林。Yasmine 的房间大小试了三次（0.5 像一串珠子，0.82 糊成一堆，现在 `RoomScale` 0.64）。
+    - **主角的身体（2026-11-24，用户：“做整个人”）——第一版，用户还没看过：**
+      - **构成**：黑西装、白衬衫、深色领带、黑手套、黑皮鞋的男人，六种网格（`/Game/Forest/Body/SM_Body_{Torso,Head,UpperArm,Forearm,Thigh,Shin}`，Blender 脚本搭的，源文件 `SourceArt/Body/walker_body.blend` 和旁边的 fbx）。**没有骨骼**：每一段是一个硬的静态网格，轴心在关节上（躯干在脚下地面、头在颈根、上臂在肩、前臂在肘、大腿在髋、小腿在膝），手臂和腿只建了一侧，另一侧是组件 Y 缩放 −1 的镜像。所有材质槽都是 `M_ForestSolid`，颜色在 `AForestWalker::BuildBody` 里按槽名（`CT_Suit`、`CT_Shirt`、`CT_Tie`、`CT_Glove`、`CT_Shoe`、`CT_Skin`、`CT_Hair`）套上去。
+      - **挂在行走者上**：`BuildBody()`（BeginPlay）建组件，`UpdateBody()` 每帧在相机更新之后摆姿势。身体朝向是行走者想去的方向（不是那台有弹簧的相机），整体在相机柱子后面 `BodyOffset`（−22 cm：外套前襟在镜头后面约 5 cm，镜头像是别在胸口上）。**头对自己不可见**（`SetOwnerNoSee`，否则抬头时满屏都是后脑勺），但仍然投影（`bCastHiddenShadow`）。左臂在终端抬起时隐藏（那时画面里的手臂是终端自己的）。
+      - **动作全是算出来的**，用的是晃镜头的同一个 `StepPhase`/`StepAmount`：大腿前后摆 `Gait.X`（24°）、腿往前迈时屈膝 `Gait.Y`（36°）、手臂反向摆 `Gait.Z`（20°）；森林里的速度（每秒 3 格其实是跑）下肘部弯起 `ArmBend`（40°），慢走（结局房间）时手臂垂着。**`ArmBend` 决定镜头里看得到多少手臂**：40 时平视只有手套尖在每一步的最高点擦到画面底边；60 时拳头会明显摆进画面。用户说过喜欢现在的镜头手感，所以默认取了几乎看不到的那一档。
+      - **胸口的相机看不到多少自己**（这是真的：镜头就在胸口上，身体在它后面和下面）：平视时基本看不到；低头 30° 以上能看到交替摆上来的黑袖子、白袖口、黑手套；低头接近垂直能看到鞋尖。森林里主光源是胸口的手电，照不出自己的影子；结局房间里灯泡会把整个人的影子打在地上和墙上（包括头）。
+      - **怎么看整个人**：PIE 里把行走者的 `bodyOffset` 设成 `{x: 190}`，身体就站到镜头前面两米（背对镜头），配合 `mountPitch` −14。**`mountPitch` 设在 CDO 上不管用**（生成出来的行走者还是 −3），要对 PIE 里的实例设。
+      - 这样验证过的：从背后看整个人（西装、袖口、手套、裤腿、鞋）、站立和慢走、头的影子在墙上、跑动时低头看到的手臂、平视时手套尖偶尔擦到底边。**没验证的**：正面（脸、领带、翻领只在 Blender 里看过）；跑动时腿的动作（只从正上方看到鞋尖，没从外面看过全速的步态）；绊倒时身体不跟着栽（只有镜头栽）；真人低头看的观感；终端抬起时左臂隐藏的那一下。
+      - 已知的毛病：像个木头人——关节是球，肩膀很方，手套是一片扁的“连指手套”；脸只有鼻子、耳朵、下巴的大形；转身时身体是瞬间跟着转的。要更像人得换成带骨骼的模型和真正的动画。
+      - Blender 里拆肘关节的办法：复制网格、按高度删掉另一半、`holes_fill` 封口、在关节处加一个球（弯起来不露缝）、把前臂的顶点整体平移让原点落在肘上。
     - **地面细节（2026-11-24，用户：“我想地面有一些随机起伏以及水滩还有石头”）：**
       - **起伏**：`Forest::GroundHeight(x, y)`（`ForestTypes.h`，x、y 用格）是全场唯一的地面高度：几道长波浪斜着叠在一起，再加短一些的鼓包。实测 −51…+50 cm，一半在 ±13 cm 以内，最陡 12°。**服务器的世界仍然是平的**，这只是画法；树（`Shape()` 里的 `Base`，树干多埋 9 cm 免得斜坡上露底）、灌丛（按各自位置取高度）、边缘外的背景树、行走者（`SyncActor` 用 `Forest::OnGround`）、门和哥布林（各取各的地面高度）都问这个函数。**改这个函数就是改所有东西的落脚点，不要在别处另算高度。**
       - **水滩**：水只有一个高度 `Forest::WaterLevel`（−27 cm），是 `AForestGround::Water` 一整张平面，地形低于它的地方露出来就是水滩。所以每个水滩都是平的，形状跟着洼地走，约占 5% 的面积，一到四格大、成群出现在低处。材质 `M_ForestWater`（很暗、粗糙度 0.05，当镜子用）。`M_ForestGround` 和 `M_ForestStone` 里加了“近水变湿”：从水位往上 `WetBand`（12 cm）以内颜色变深、变光滑（材质参数 `WaterLevel`、`WetBand`，按世界坐标 Z 算）。调水位前先用脚本量：`scratchpad` 里的 `ground-trial2.mjs` 没进仓库，做法是把高度函数抄进 node，统计分位数并打印字符俯视图（−27 时水面约 5%；第一版只有长波浪时水滩是五格宽的大池塘，加了短鼓包才碎成小水滩）。
@@ -227,7 +236,7 @@ Start-Process "E:\Unreal_Engine\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" -
 
 ### MCP 使用心得（2026-11-24）
 
-- **批量操作用 `ProgrammaticToolset.execute_tool_script`**：一段 Python（只能 import json/re/math/time 等）里用 `execute_tool("完整工具名", json字符串)` 连续调用，省很多来回。第一次用之前先调 `get_execution_environment`。
+- **批量操作用 `ProgrammaticToolset.execute_tool_script`**（工具集全名 `editor_toolset.toolsets.programmatic.ProgrammaticToolset`；PIE 那几个在 `EditorToolset.EditorAppToolset`）：一段 Python（只能 import json/re/math/time 等）里用 `execute_tool("完整工具名", json字符串)` 连续调用，省很多来回。脚本必须定义 `run()` 并返回一个 dict；`execute_tool` 的返回值用 `r['returnValue']` 取，不支持 `.get(键, 默认值)`。第一次用之前先调 `get_execution_environment`。
 - **属性名是小驼峰**（`fogDensity`、`bUnbound`、`serverUrl`），先 `ObjectTools.list_properties` 查，不要猜。`set_properties` 的 `values` 是 JSON **字符串**；结构体可以只给部分字段。颜色是 0–1 的 `{r,g,b,a}`。组件路径形如 `...PersistentLevel.DirectionalLight_0.LightComponent0`。
 - **导入资产的工具是有的**（2026-11-24 用户指出、已查到工具说明，还没实际跑过）：`editor_toolset.toolsets.static_mesh.StaticMeshTools.import_file`（`folder_path`、`asset_name`、`source_file` 绝对路径，可选 `import_materials` / `import_textures` / `combine_meshes`）和 `editor_toolset.toolsets.texture.TextureTools.import_file`。它们不在 `AssetTools` 里，之前只看了 `AssetTools` 就下结论说没有，是错的。带骨骼的模型能不能导还没查（看 `SkeletalMeshTools`）。
 - **没有“新建关卡”的工具**：`AssetTools.duplicate` 复制 `/Engine/Maps/Templates/Template_Default`，`save_assets` 之后才能 `load_level`。

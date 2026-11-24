@@ -2,6 +2,8 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -136,6 +138,8 @@ void AForestWalker::BeginPlay()
 		Player->SetInputMode(FInputModeGameOnly());
 		Player->SetShowMouseCursor(false);
 	}
+
+	BuildBody();
 
 	{
 		FActorSpawnParameters Params;
@@ -323,6 +327,112 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 	Torch->SetVolumetricScatteringIntensity(bBeam ? BeamStrength * FMath::Min(1.f, BeamFullDensity / FMath::Max(Density, 0.01f)) : 0.f);
 
 	UpdateWarp(DeltaSeconds);
+	// The body faces where the walker means to go; the camera on it lags and overshoots.
+	UpdateBody(Aim.Yaw);
+}
+
+void AForestWalker::BuildBody()
+{
+	if (!bShowBody)
+	{
+		return;
+	}
+	BodyRoot = NewObject<USceneComponent>(this);
+	BodyRoot->SetupAttachment(Root);
+	BodyRoot->SetUsingAbsoluteLocation(true);
+	BodyRoot->SetUsingAbsoluteRotation(true);
+	BodyRoot->RegisterComponent();
+
+	const auto Tint = [this](UMaterialInstanceDynamic* MID, const FName& Slot)
+	{
+		// One plain material for every slot; the slot's name says which cloth it is.
+		FLinearColor Color = SuitColor;
+		if (Slot == TEXT("CT_Shirt")) Color = ShirtColor;
+		else if (Slot == TEXT("CT_Skin")) Color = SkinColor;
+		else if (Slot == TEXT("CT_Tie")) Color = FLinearColor(0.012f, 0.012f, 0.014f);
+		else if (Slot == TEXT("CT_Glove")) Color = FLinearColor(0.014f, 0.012f, 0.01f);
+		else if (Slot == TEXT("CT_Shoe")) Color = FLinearColor(0.008f, 0.008f, 0.008f);
+		else if (Slot == TEXT("CT_Hair")) Color = FLinearColor(0.012f, 0.01f, 0.008f);
+		MID->SetVectorParameterValue(TEXT("Color"), Color);
+		MID->SetScalarParameterValue(TEXT("Glow"), 0.f);
+	};
+	const auto Make = [&](const TCHAR* Part, USceneComponent* Parent, const FVector& Place, bool bMirror) -> UStaticMeshComponent*
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Forest/Body/SM_Body_%s.SM_Body_%s"), Part, Part));
+		if (!Mesh)
+		{
+			UE_LOG(LogForest, Warning, TEXT("Body part %s is missing"), Part);
+		}
+		UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+		Piece->SetMobility(EComponentMobility::Movable);
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Piece->SetCanEverAffectNavigation(false);
+		Piece->SetStaticMesh(Mesh);
+		Piece->SetupAttachment(Parent);
+		Piece->SetRelativeLocation(Place);
+		// One arm, one thigh and one shin were modelled; the other side is their mirror.
+		Piece->SetRelativeScale3D(FVector(1.0, bMirror ? -1.0 : 1.0, 1.0));
+		Piece->RegisterComponent();
+		const TArray<FName> Slots = Piece->GetMaterialSlotNames();
+		for (int32 Index = 0; Index < Slots.Num(); ++Index)
+		{
+			if (UMaterialInstanceDynamic* MID = Piece->CreateDynamicMaterialInstance(Index))
+			{
+				Tint(MID, Slots[Index]);
+			}
+		}
+		BodyParts.Add(Piece);
+		return Piece;
+	};
+	// Measures of the model, cm: neck 153 up, shoulders 21.5 out and 145.5 up, elbow 30 below the shoulder,
+	// hips 9.5 out and 93 up, knee 44 below the hip.
+	Make(TEXT("Torso"), BodyRoot, FVector::ZeroVector, false);
+	UStaticMeshComponent* Head = Make(TEXT("Head"), BodyRoot, FVector(0.0, 0.0, 153.0), false);
+	UStaticMeshComponent* ArmRight = Make(TEXT("UpperArm"), BodyRoot, FVector(0.0, 21.5, 145.5), false);
+	UStaticMeshComponent* ArmLeft = Make(TEXT("UpperArm"), BodyRoot, FVector(0.0, -21.5, 145.5), true);
+	UStaticMeshComponent* ThighRight = Make(TEXT("Thigh"), BodyRoot, FVector(0.0, 9.5, 93.0), false);
+	UStaticMeshComponent* ThighLeft = Make(TEXT("Thigh"), BodyRoot, FVector(0.0, -9.5, 93.0), true);
+	Make(TEXT("Shin"), ThighRight, FVector(0.0, 0.0, -44.0), false);
+	Make(TEXT("Shin"), ThighLeft, FVector(0.0, 0.0, -44.0), false);
+	Make(TEXT("Forearm"), ArmRight, FVector(0.8, 0.0, -30.0), false);
+	Make(TEXT("Forearm"), ArmLeft, FVector(0.8, 0.0, -30.0), false);
+	// His own head would fill the picture whenever he looked up. He does not see it; the light still does.
+	Head->SetOwnerNoSee(true);
+	Head->bCastHiddenShadow = true;
+}
+
+void AForestWalker::UpdateBody(double BodyYaw)
+{
+	if (!BodyRoot || BodyParts.Num() < 10)
+	{
+		return;
+	}
+	const FRotator Facing(0.0, BodyYaw, 0.0);
+	BodyRoot->SetWorldLocationAndRotation(GetActorLocation() + Facing.RotateVector(BodyOffset), Facing);
+
+	// The same step that bobs the camera: one stride is a full turn of the phase, right leg first.
+	const double Swing = FMath::Sin(StepPhase) * StepAmount;
+	const double Through = FMath::Cos(StepPhase) * StepAmount;
+	BodyParts[4]->SetRelativeRotation(FRotator(Gait.X * Swing, 0.0, 0.0));
+	BodyParts[5]->SetRelativeRotation(FRotator(-Gait.X * Swing, 0.0, 0.0));
+	// A knee bends while its leg is coming forward, and is straight when it lands.
+	BodyParts[6]->SetRelativeRotation(FRotator(-Gait.Y * FMath::Max(0.0, Through), 0.0, 0.0));
+	BodyParts[7]->SetRelativeRotation(FRotator(-Gait.Y * FMath::Max(0.0, -Through), 0.0, 0.0));
+	// Arms swing against the legs. At a slow walk they hang; at the forest's pace the elbows come up, and a
+	// little more as each arm comes forward.
+	const double Run = FMath::SmoothStep(0.35, 0.9, StepAmount);
+	const double Hang = 6.0 + (ArmBend - 6.0) * Run;
+	BodyParts[2]->SetRelativeRotation(FRotator(-Gait.Z * Swing, 0.0, 0.0));
+	BodyParts[3]->SetRelativeRotation(FRotator(Gait.Z * Swing, 0.0, 0.0));
+	BodyParts[8]->SetRelativeRotation(FRotator(Hang + 8.0 * Run * FMath::Max(0.0, -Swing), 0.0, 0.0));
+	BodyParts[9]->SetRelativeRotation(FRotator(Hang + 8.0 * Run * FMath::Max(0.0, Swing), 0.0, 0.0));
+	// The left arm is the one that carries the device: while it is held up, the arm on the screen is the device's own.
+	const bool bLifted = Device && Device->GetRaise() > 0.02f;
+	if (BodyParts[3]->IsVisible() == bLifted)
+	{
+		BodyParts[3]->SetVisibility(!bLifted);
+		BodyParts[9]->SetVisibility(!bLifted);
+	}
 }
 
 void AForestWalker::UpdateWarp(float DeltaSeconds)

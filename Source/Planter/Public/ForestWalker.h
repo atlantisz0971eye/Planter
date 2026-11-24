@@ -18,6 +18,7 @@ class UCameraComponent;
 class UForestLink;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class UStaticMeshComponent;
 class USpotLightComponent;
 
 UCLASS()
@@ -181,6 +182,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float AutoTune = 0.f;
 
+	// ---------- the body ----------
+	// The walker has a body: a man in a black suit, white shirt, dark tie, black gloves. The camera is strapped to
+	// his chest, so what is seen of him is what a chest camera sees: his front and his legs when it tips down, an
+	// arm at the edge of the picture, and his shadow. His head is never seen by him (it would fill the picture
+	// when he looks up) but it is in the shadow. The parts are separate meshes (/Game/Forest/Body), stiff, moved
+	// here: the legs swing and bend with the same step that bobs the camera, and at the forest's pace (which is a
+	// run) the elbows come up, so that the gloves just reach the bottom of the picture at the top of each swing.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	bool bShowBody = true;
+
+	/** Where the body stands against the camera's post (cm; X ahead): back, so the chest is just behind the lens. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FVector BodyOffset = FVector(-22.0, 0.0, 0.0);
+
+	/** Degrees: how far a thigh swings each way, how far a knee bends as the leg comes through, how far an arm swings. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FVector Gait = FVector(24.0, 36.0, 20.0);
+
+	/**
+	 * Degrees the elbows are bent at the forest's pace (they hang nearly straight at a slow walk). This is what
+	 * decides how much of the arms the camera sees: at 40 the gloves touch the bottom edge; at 60 the fists pump
+	 * well into the picture.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0, ClampMax = 110))
+	float ArmBend = 40.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FLinearColor SuitColor = FLinearColor(0.006f, 0.006f, 0.007f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FLinearColor ShirtColor = FLinearColor(0.55f, 0.55f, 0.52f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body")
+	FLinearColor SkinColor = FLinearColor(0.42f, 0.28f, 0.22f);
+
 	// ---------- the room beyond the door ----------
 
 	/**
@@ -268,6 +305,15 @@ private:
 	void UpdateCamera(float DeltaSeconds);
 	void UpdateWarp(float DeltaSeconds);
 	void WalkRoom(APlayerController* Player, double DeltaSeconds);
+	void BuildBody();
+	void UpdateBody(double BodyYaw);
+
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> BodyRoot;
+
+	/** Torso, head, right upper arm, left upper arm, right thigh, left thigh, right shin, left shin, right forearm, left forearm. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> BodyParts;
 	double PaceNow();
 	void FeelStones();
 	void DriveDevice(float DeltaSeconds);
