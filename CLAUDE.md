@@ -8,7 +8,7 @@
 
 | 项目 | 状态 / 位置 |
 |---|---|
-| 项目 | `E:\Planter\Planter\Planter.uproject`，目前是**纯蓝图项目**（还没有 `Source/`），`Content/` 为空 |
+| 项目 | `E:\Planter\Planter\Planter.uproject`，**C++ 项目**，模块名 `Planter`（`Source/Planter/`）。已有类：`APlanterGameMode`（继承 `AGameModeBase`）。`Content/` 为空 |
 | 引擎 | UE 5.8，Launcher 安装版，`E:\Unreal_Engine\UE_5.8` |
 | C++ 工具链 | Visual Studio Community 2026（18.12.1），工作负载：Game development with C++、Desktop development with C++、.NET desktop development；Windows SDK 10.0.22621；Clang 22.1.3 |
 | Blender | Blender 5.3，MCP 插件 `blender_mcp.py` 已安装 |
@@ -51,14 +51,26 @@ ModelContextProtocol.StartServer
 - **蓝图用来配置**：C++ 基类用 `UPROPERTY(EditAnywhere, BlueprintReadWrite)` / `UFUNCTION(BlueprintCallable)` 暴露接口，蓝图子类负责挂模型、材质和调数值。
 - **MCP 负责编辑器操作**：摆放 Actor、设置属性、创建资产和材质、查看场景、触发 Live Coding、读日志。
 - Live Coding 只能热更新**已有函数的函数体**。新增类、`UPROPERTY`、`UFUNCTION` 或改头文件结构时，要关掉编辑器完整编译后再开。
-- 第一个 C++ 类用编辑器的 Tools → New C++ Class 创建，它会生成 `Source/`、`.Build.cs`、`.Target.cs`，把项目转成 C++ 项目。
+- 项目已于 2026-11-24 转成 C++ 项目（第一个类是 `PlanterGameMode`）。新类可以直接在 `Source/Planter/Public|Private/` 下手写，然后关掉编辑器完整编译；也可以用编辑器的 Tools → New C++ Class 创建。
 
-### 编译器版本注意
+### 编译器版本（2026-11-24 首次编译时确认）
 
-装了两个 MSVC：`14.50.35717` 和 `14.52.37025`。
-- `14.50.35717` 在 UE 5.8 的**黑名单**里（`Engine/Config/Windows/Windows_SDK.json` 的 `BannedVisualCppVersions`，范围是 14.50.0–14.50.35722，会触发内部编译器错误），UBT 会跳过它。
-- 实际会用 `14.52.37025`：不在黑名单，但也不在 Epic 的首选列表里，编译时可能出现版本警告，可以忽略。
-- 第一次 C++ 编译时，请在 UBT 输出里确认实际选中的编译器版本，并把结论补到这里。
+UBT 实际使用：**MSVC 14.50.35740** 工具链（目录名是 `VC\Tools\MSVC\14.50.35717`）+ Windows SDK 10.0.22621。
+- 目录名 35717 落在黑名单范围内，但编译器的实际版本是 35740，已经超出黑名单（14.50.0–14.50.35722），而且在 Epic 的首选范围里（`Engine/Config/Windows/Windows_SDK.json`）。判断版本要看 UBT 输出的 “Using Visual Studio … toolchain”，不要看目录名。
+- 另外还装了 `14.52.37025`，UBT 没有选它。
+- VS 提示缺少 `Microsoft.VisualStudio.Component.VC.14.50.18.0.ATL`（来自 `.vsconfig`），UE 项目一般用不到，可以忽略。
+
+### 命令行编译
+
+先关掉编辑器（Live Coding 运行时会阻止完整编译）：
+
+```powershell
+& "E:\Unreal_Engine\UE_5.8\Engine\Build\BatchFiles\Build.bat" PlanterEditor Win64 Development "-Project=E:\Planter\Planter\Planter.uproject" -WaitMutex
+```
+
+只改了函数体时，可以在编辑器开着的情况下用 Live Coding（`LiveCodingToolset`，或在编辑器里按 Ctrl+Alt+F11）。
+
+UBT 输出里的 “Failed to start git process” 是因为 git 不在 PATH 上，只影响自适应非 unity 构建，可以忽略。169.254.169.254 的 Cloud 超时是 UBA 在探测云环境，也可以忽略。
 
 ## 版本控制
 
