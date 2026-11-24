@@ -30,6 +30,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Config, Category = "Forest")
 	FString ServerUrl = TEXT("ws://127.0.0.1:8791/ws?role=player");
 
+	/**
+	 * The language of the game: "en" or "zh". The kin's sentences come from the server in this language (it is
+	 * asked for when we join as the walker). The client's own text (the end screen, the device) is English.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Config, Category = "Forest")
+	FString Language = TEXT("en");
+
 	/** Spawned at begin play unless the level already contains one. Point these at Blueprint subclasses to restyle. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSubclassOf<AForestTrees> TreesClass;

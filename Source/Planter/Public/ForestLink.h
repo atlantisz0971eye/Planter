@@ -29,6 +29,13 @@ public:
 	/** x, y in cells, h in radians. Send at ~15 Hz, also while standing still. */
 	void SendPose(double X, double Y, double H, bool bBlocked, bool bWall);
 
+	/**
+	 * The language the kin speaks and thinks in: "en" or "zh". Sent to the server each time we join as the walker
+	 * (the server's own default is zh). Empty leaves the server as it is.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Forest")
+	void SetLanguage(const FString& InLanguage) { Language = InLanguage; }
+
 	/** Ask the server for a new forest. */
 	UFUNCTION(BlueprintCallable, Category = "Forest")
 	void SendReset();
@@ -89,6 +96,7 @@ private:
 	FTimerHandle ReconnectTimer;
 
 	FString Url;
+	FString Language;
 	FString Role;
 	FString Mode;
 	bool bWanted = false;

@@ -466,6 +466,10 @@ void UForestLink::Dispatch(const FString& Text)
 		bEnded = false;
 		UE_LOG(LogForest, Log, TEXT("hello: protocol %d, mode %s, role %s %s"),
 			FMath::RoundToInt32(Num(Msg, TEXT("protocol"))), *Mode, *Role, *Str(Msg, TEXT("file")));
+		if ((Language == TEXT("en") || Language == TEXT("zh")) && IsPlayer() && IsLive())
+		{
+			Send(FString::Printf(TEXT("{\"t\":\"config\",\"lang\":\"%s\"}"), *Language));
+		}
 		OnStateChanged.Broadcast();
 	}
 	else if (Type == TEXT("snapshot"))

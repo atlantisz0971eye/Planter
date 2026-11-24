@@ -69,6 +69,7 @@ void APlanterGameMode::BeginPlay()
 
 	if (UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr)
 	{
+		Link->SetLanguage(Language);
 		Link->Connect(Url);
 	}
 }

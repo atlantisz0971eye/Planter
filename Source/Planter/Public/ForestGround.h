@@ -20,6 +20,21 @@ class UProceduralMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
 
+/** One stone lying on the ground. Where and how big is decided by the cell it lies in, so it is always the same stone. */
+struct FForestStone
+{
+	/** Its middle, in cells. */
+	double X = 0.0;
+	double Y = 0.0;
+	/** 0..1: which of the stone meshes it is. */
+	double Pick = 0.0;
+	double AcrossCm = 0.0;
+	double Yaw = 0.0;
+	FVector Uneven = FVector::OneVector;
+	double Sunk = 0.0;
+	FVector Tilt = FVector::ZeroVector;
+};
+
 UCLASS()
 class PLANTER_API AForestGround : public AActor
 {
@@ -30,6 +45,11 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+
+	using FStones = TArray<FForestStone, TInlineAllocator<3>>;
+
+	/** The stones lying in one cell (none, or up to three), added to Out. The walker asks, to trip on them. */
+	void StonesIn(const FIntPoint& Cell, FStones& Out) const;
 
 	// ---------- the earth ----------
 

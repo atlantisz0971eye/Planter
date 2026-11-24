@@ -5,7 +5,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "ForestDevice.h"
 #include "ForestDoor.h"
+#include "ForestGround.h"
 #include "ForestLink.h"
 #include "ForestTrees.h"
 #include "ForestWall.h"
@@ -135,6 +137,17 @@ void AForestWalker::BeginPlay()
 		Player->SetShowMouseCursor(false);
 	}
 
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Device = GetWorld()->SpawnActor<AForestDevice>(DeviceClass ? *DeviceClass : AForestDevice::StaticClass(), FTransform::Identity, Params);
+		if (Device)
+		{
+			Device->AttachToComponent(Camera, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		}
+	}
+
 	if (UForestLink* Link = GetLink(this))
 	{
 		Link->OnSnapshot.AddUObject(this, &AForestWalker::HandleSnapshot);
@@ -228,11 +241,18 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 		Pitch += FMath::PerlinNoise1D(static_cast<float>(Time * 9.0 + 5.0)) * 0.4;
 	}
 
+	// A stumble: the body pitches forward and to one side, drops, and catches itself.
+	const double Along = 1.0 - Trip;
+	const double Lurch = Trip > 0.0 ? FMath::Sin(Along * UE_DOUBLE_PI) * FMath::Sqrt(FMath::Max(0.0, 1.0 - Along)) * 1.3 : 0.0;
+	Pitch -= 11.0 * Lurch;
+	Roll += TripSide * 6.0 * Lurch;
+
 	const FRotator CameraRotation(FMath::Clamp(Pitch, -85.0, 85.0), Yaw, Roll);
 	const FVector Sideways = FRotationMatrix(FRotator(0.0, CameraYaw, 0.0)).GetUnitAxis(EAxis::Y);
+	// Wading, every step is heavier.
 	const FVector Location = GetActorLocation()
-		+ FVector(0.0, 0.0, CameraHeight + Thump * 4.5 * BobScale + Breath * 0.5 * Unsteadiness)
-		+ Sideways * (Swing * 2.4 * BobScale);
+		+ FVector(0.0, 0.0, CameraHeight + Thump * 4.5 * BobScale * (1.0 + 0.7 * Wade) + Breath * 0.5 * Unsteadiness - 10.0 * Lurch)
+		+ Sideways * (Swing * 2.4 * BobScale * (1.0 + 0.4 * Wade));
 	Camera->SetWorldLocationAndRotation(Location, CameraRotation);
 
 	// In thin mist the beam shows as a shaft. In thick mist the same lamp would throw back a solid white ball
@@ -314,6 +334,91 @@ void AForestWalker::UpdateWarp(float DeltaSeconds)
 	Warp = FMath::FInterpTo(Warp, Wanted, static_cast<double>(DeltaSeconds), static_cast<double>(WarpEaseSpeed));
 	WarpMID->SetScalarParameterValue(TEXT("Strength"), static_cast<float>(Warp));
 }
+double AForestWalker::PaceNow()
+{
+	// Water: how deep it stands where the body is.
+	const double Depth = Forest::WaterLevel - Forest::GroundHeight(X, Y);
+	Wade = FMath::Clamp((Depth - WadeFromCm) / FMath::Max(1.0, static_cast<double>(WadeFullCm - WadeFromCm)), 0.0, 1.0);
+	double Share = FMath::Lerp(1.0, static_cast<double>(WadeSpeed), Wade);
+	// A stumble: slowest at its start, back to full as it is recovered.
+	if (Trip > 0.0)
+	{
+		Share *= FMath::Lerp(1.0, static_cast<double>(TripSpeed), Trip * Trip * (3.0 - 2.0 * Trip));
+	}
+	return Share;
+}
+
+void AForestWalker::FeelStones()
+{
+	if (!Ground.IsValid())
+	{
+		for (TActorIterator<AForestGround> It(GetWorld()); It; ++It)
+		{
+			Ground = *It;
+			break;
+		}
+		if (!Ground.IsValid())
+		{
+			return;
+		}
+	}
+
+	TSet<int64> Now;
+	AForestGround::FStones Stones;
+	const FIntPoint Here(FMath::FloorToInt32(X), FMath::FloorToInt32(Y));
+	for (int32 OffY = -1; OffY <= 1; ++OffY)
+	{
+		for (int32 OffX = -1; OffX <= 1; ++OffX)
+		{
+			Stones.Reset();
+			Ground->StonesIn(Here + FIntPoint(OffX, OffY), Stones);
+			for (const FForestStone& Stone : Stones)
+			{
+				if (Stone.AcrossCm < TripMinCm)
+				{
+					continue;
+				}
+				const double Away = FMath::Sqrt(FMath::Square(X - Stone.X) + FMath::Square(Y - Stone.Y)) * Forest::CellSize;
+				if (Away > Stone.AcrossCm * 0.5 + 12.0)
+				{
+					continue;
+				}
+				const int64 Key = (static_cast<int64>(FMath::RoundToInt32(Stone.X * 100.0)) << 32) ^ static_cast<uint32>(FMath::RoundToInt32(Stone.Y * 100.0));
+				Now.Add(Key);
+				// Only as it comes underfoot, not for as long as one stands on it.
+				if (!Underfoot.Contains(Key) && TripRest <= 0.0 && FMath::FRand() < TripChance)
+				{
+					Trip = 1.0;
+					TripSide = FMath::RandBool() ? 1.0 : -1.0;
+					TripRest = TripRestSeconds;
+					UE_LOG(LogForest, Log, TEXT("Tripped on a %.0f cm stone at (%.2f, %.2f)"), Stone.AcrossCm, Stone.X, Stone.Y);
+				}
+			}
+		}
+	}
+	Underfoot = MoveTemp(Now);
+}
+
+void AForestWalker::DriveDevice(float DeltaSeconds)
+{
+	if (!Device)
+	{
+		return;
+	}
+	bool bRaise = bAutoRaise;
+	double Notches = AutoTune * DeltaSeconds;
+	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
+	{
+		bRaise |= Player->IsInputKeyDown(EKeys::RightMouseButton);
+		// The dial: one notch per click of the wheel; Q and E turn it steadily.
+		Notches += Player->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1.0 : 0.0;
+		Notches -= Player->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? 1.0 : 0.0;
+		Notches += Player->IsInputKeyDown(EKeys::E) ? 8.0 * DeltaSeconds : 0.0;
+		Notches -= Player->IsInputKeyDown(EKeys::Q) ? 8.0 * DeltaSeconds : 0.0;
+	}
+	Device->Drive(bRaise, Notches, DeltaSeconds);
+}
+
 void AForestWalker::HandlePlayer(const FForestPlayerPose& Pose)
 {
 	FollowTarget = Pose;
@@ -448,8 +553,9 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 		FindTrees();
 		Dx /= Length;
 		Dy /= Length;
-		const double NextX = X + Dx * Forest::WalkSpeed * DeltaSeconds;
-		const double NextY = Y + Dy * Forest::WalkSpeed * DeltaSeconds;
+		const double Pace = Forest::WalkSpeed * PaceNow();
+		const double NextX = X + Dx * Pace * DeltaSeconds;
+		const double NextY = Y + Dy * Pace * DeltaSeconds;
 		bool bMoved = false;
 		// Each axis is tried on its own, so you slide along whatever is in the way.
 		if (!FMath::IsNearlyZero(Dx, 1e-6) && !IsBlocked(Link, NextX, Y))
@@ -462,11 +568,18 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 			Y = NextY;
 			bMoved = true;
 		}
+		if (bMoved)
+		{
+			FeelStones();
+		}
 		// Trying to walk, and something stands in every direction pushed.
 		bStuck = !bMoved;
 		// It is the wall, not trees.
 		bAtWall = bStuck && Space.bValid && !Space.Contains(NextX, NextY, WallMargin);
 	}
+
+	Trip = FMath::Max(0.0, Trip - DeltaSeconds / FMath::Max(0.1f, TripSeconds));
+	TripRest = FMath::Max(0.0, TripRest - DeltaSeconds);
 
 	SincePose += DeltaSeconds;
 	if (SincePose >= PoseInterval)
@@ -484,6 +597,7 @@ void AForestWalker::Tick(float DeltaSeconds)
 	if (!Link || !bHasWorld)
 	{
 		UpdateCamera(DeltaSeconds);
+		DriveDevice(DeltaSeconds);
 		return;
 	}
 
@@ -517,4 +631,5 @@ void AForestWalker::Tick(float DeltaSeconds)
 
 	SyncActor();
 	UpdateCamera(DeltaSeconds);
+	DriveDevice(DeltaSeconds);
 }

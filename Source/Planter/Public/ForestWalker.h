@@ -9,7 +9,9 @@
 #include "ForestTypes.h"
 #include "ForestWalker.generated.h"
 
+class AForestDevice;
 class AForestDoor;
+class AForestGround;
 class AForestTrees;
 class AForestWall;
 class UCameraComponent;
@@ -118,6 +120,71 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetWarp() const { return static_cast<float>(Warp); }
 
+	// ---------- footing ----------
+	// The ground is only drawn (the server's world is flat), but the body feels it: a large stone underfoot can
+	// trip it, and standing water slows it. Neither ever brings the walker near a stop: the server reads anything
+	// under 0.5 cells in a second as standing still, and stillness closes the space.
+
+	/** Stones at least this many cm across can trip. Pebbles never do. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0))
+	float TripMinCm = 20.f;
+
+	/** The chance of a stumble each time such a stone comes underfoot. They can be seen: look down and walk round. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0, ClampMax = 1))
+	float TripChance = 0.2f;
+
+	/** How long a stumble lasts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0.1))
+	float TripSeconds = 0.55f;
+
+	/** Walking speed at the worst of a stumble, as a share of normal. Keep it well above 0.17 (see above). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0.2, ClampMax = 1))
+	float TripSpeed = 0.3f;
+
+	/** After a stumble, no other for this long. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0))
+	float TripRestSeconds = 2.5f;
+
+	/** Water shallower than this (cm) does not slow anyone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0))
+	float WadeFromCm = 2.f;
+
+	/**
+	 * From this depth (cm) the slowing is at its full. The pools are shallow (most are under 10 cm; the deepest
+	 * about 22): at 20 here, crossing an ordinary pool slowed nobody by more than a few percent.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 1))
+	float WadeFullCm = 12.f;
+
+	/** Walking speed in the deepest water, as a share of normal. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Footing", meta = (ClampMin = 0.2, ClampMax = 1))
+	float WadeSpeed = 0.75f;
+
+	/** 0 on dry ground .. 1 in water at least WadeFullCm deep. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetWade() const { return static_cast<float>(Wade); }
+
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	bool IsTripping() const { return Trip > 0.0; }
+
+	// ---------- the device on the wrist ----------
+
+	/** Spawned at begin play and strapped to the camera. Held up with the right mouse button; the wheel (or Q / E) turns its dial. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Device")
+	TSubclassOf<AForestDevice> DeviceClass;
+
+	/** Testing aid: holds the device up as if the right mouse button were down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	bool bAutoRaise = false;
+
+	/** Testing aid: turns the dial at this many notches a second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	float AutoTune = 0.f;
+
+	/** Which way the body faces, in radians: the server's atan2(dy, dx). */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetHeading() const { return static_cast<float>(Heading); }
+
 	/**
 	 * Turn speed for the mouse. The engine already scales raw mouse counts by 0.07 (AxisConfig in DefaultInput.ini),
 	 * so 0.7 here is about 0.05 degrees per count: a full turn in ~11 cm at 1600 DPI.
@@ -179,6 +246,21 @@ private:
 	void SyncActor();
 	void UpdateCamera(float DeltaSeconds);
 	void UpdateWarp(float DeltaSeconds);
+	double PaceNow();
+	void FeelStones();
+	void DriveDevice(float DeltaSeconds);
+
+	UPROPERTY(Transient)
+	TObjectPtr<AForestDevice> Device;
+
+	TWeakObjectPtr<AForestGround> Ground;
+	/** The large stones the body is over right now, so each trips at most once per crossing. */
+	TSet<int64> Underfoot;
+	/** 1 at the moment of a stumble, running down to 0 as it is recovered. */
+	double Trip = 0.0;
+	double TripSide = 1.0;
+	double TripRest = 0.0;
+	double Wade = 0.0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> LensMID;

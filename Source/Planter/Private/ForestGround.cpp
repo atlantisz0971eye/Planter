@@ -416,6 +416,31 @@ void AForestGround::Lay(const FIntPoint& Around)
 	Scatter();
 }
 
+void AForestGround::StonesIn(const FIntPoint& Cell, FStones& Out) const
+{
+	// Everything about a cell's stones comes from the cell's own numbers, in this order: change the order and
+	// every stone in the forest moves.
+	FSpotRandom Random(Cell);
+	if (Random.Next() >= StoneChance)
+	{
+		return;
+	}
+	const int32 Count = 1 + (Random.Next() < 0.35 ? 1 : 0) + (Random.Next() < 0.12 ? 1 : 0);
+	for (int32 K = 0; K < Count; ++K)
+	{
+		FForestStone Spot;
+		Spot.X = Cell.X + Random.Next();
+		Spot.Y = Cell.Y + Random.Next();
+		Spot.Pick = Random.Next();
+		Spot.AcrossCm = FMath::Lerp(StoneSizeCm.X, StoneSizeCm.Y, FMath::Pow(Random.Next(), static_cast<double>(StoneSizeBias)));
+		Spot.Yaw = Random.Next() * UE_DOUBLE_TWO_PI;
+		Spot.Uneven = FVector(FMath::Lerp(0.85, 1.15, Random.Next()), FMath::Lerp(0.85, 1.15, Random.Next()), FMath::Lerp(0.8, 1.25, Random.Next()));
+		Spot.Sunk = FMath::Lerp(StoneSink.X, StoneSink.Y, Random.Next());
+		Spot.Tilt = FVector((Random.Next() - 0.5) * 0.3, (Random.Next() - 0.5) * 0.3, 0.0);
+		Out.Add(Spot);
+	}
+}
+
 void AForestGround::Scatter()
 {
 	const int32 Kinds = Stones.Num();
@@ -426,40 +451,29 @@ void AForestGround::Scatter()
 	TArray<TArray<FTransform>> Batches;
 	Batches.SetNum(Kinds);
 
+	FStones Spots;
 	for (int32 Y = Middle.Y - StoneRangeCells; Y <= Middle.Y + StoneRangeCells; ++Y)
 	{
 		for (int32 X = Middle.X - StoneRangeCells; X <= Middle.X + StoneRangeCells; ++X)
 		{
-			FSpotRandom Random(FIntPoint(X, Y));
-			if (Random.Next() >= StoneChance)
+			Spots.Reset();
+			StonesIn(FIntPoint(X, Y), Spots);
+			for (const FForestStone& Spot : Spots)
 			{
-				continue;
-			}
-			const int32 Count = 1 + (Random.Next() < 0.35 ? 1 : 0) + (Random.Next() < 0.12 ? 1 : 0);
-			for (int32 K = 0; K < Count; ++K)
-			{
-				const double Px = X + Random.Next();
-				const double Py = Y + Random.Next();
-				const int32 Kind = FMath::Min(Kinds - 1, static_cast<int32>(Random.Next() * Kinds));
-				const double Across = FMath::Lerp(StoneSizeCm.X, StoneSizeCm.Y, FMath::Pow(Random.Next(), static_cast<double>(StoneSizeBias)));
-				const double Yaw = Random.Next() * UE_DOUBLE_TWO_PI;
-				const FVector Uneven(FMath::Lerp(0.85, 1.15, Random.Next()), FMath::Lerp(0.85, 1.15, Random.Next()), FMath::Lerp(0.8, 1.25, Random.Next()));
-				const double Sunk = FMath::Lerp(StoneSink.X, StoneSink.Y, Random.Next());
-				const FVector Tilt((Random.Next() - 0.5) * 0.3, (Random.Next() - 0.5) * 0.3, 0.0);
-
+				const int32 Kind = FMath::Min(Kinds - 1, static_cast<int32>(Spot.Pick * Kinds));
 				const FVector Extent = StoneExtents[Kind];
 				const double Native = 2.0 * FMath::Max(Extent.X, Extent.Y);
 				if (Native <= UE_DOUBLE_SMALL_NUMBER)
 				{
 					continue;
 				}
-				const FVector Scale = Uneven * (Across / Native);
+				const FVector Scale = Spot.Uneven * (Spot.AcrossCm / Native);
 				// It lies the way the ground lies, give or take.
-				const FVector Up = (GroundNormal(Px, Py) + Tilt).GetSafeNormal();
-				const FQuat Rotation = FRotationMatrix::MakeFromZX(Up, FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0)).ToQuat();
+				const FVector Up = (GroundNormal(Spot.X, Spot.Y) + Spot.Tilt).GetSafeNormal();
+				const FQuat Rotation = FRotationMatrix::MakeFromZX(Up, FVector(FMath::Cos(Spot.Yaw), FMath::Sin(Spot.Yaw), 0.0)).ToQuat();
 				// The point of the stone that sits level with the ground: its underside, raised by how deep it is sunk.
-				const FVector Waterline = StoneOrigins[Kind] - FVector(0.0, 0.0, Extent.Z * (1.0 - 2.0 * Sunk));
-				Batches[Kind].Add(FTransform(Rotation, Forest::OnGround(Px, Py) - Rotation.RotateVector(Waterline * Scale), Scale));
+				const FVector Waterline = StoneOrigins[Kind] - FVector(0.0, 0.0, Extent.Z * (1.0 - 2.0 * Spot.Sunk));
+				Batches[Kind].Add(FTransform(Rotation, Forest::OnGround(Spot.X, Spot.Y) - Rotation.RotateVector(Waterline * Scale), Scale));
 			}
 		}
 	}
