@@ -1,4 +1,6 @@
-// Draws every live cell as one instance of a single mesh. Holds the local cell table the walker collides against.
+// Draws every live cell as a tree: one trunk and a handful of limbs, all instanced. Holds the local cell table
+// the walker collides against. Beyond the edge of the space it also draws a forest that is only scenery, so the
+// woods never seem to end; the fog (AForestWall) hides where one becomes the other.
 
 #pragma once
 
@@ -8,6 +10,7 @@
 #include "ForestTrees.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
 
@@ -17,6 +20,9 @@ class PLANTER_API AForestTrees : public AActor
 	GENERATED_BODY()
 
 public:
+	/** Limb slots per tree. Slot 0 is the tapering top of the trunk; the rest are side limbs. */
+	static constexpr int32 LimbsPerTree = 7;
+
 	AForestTrees();
 
 	virtual void BeginPlay() override;
@@ -29,44 +35,64 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	int32 GetTreeCount() const { return Live.Num(); }
 
-	/** Grey-box tree. Swap for a low-poly tree later; the pivot is expected at the mesh centre (like the engine cube). */
+	/** An upright column 100 cm tall and 100 cm across with its pivot in the centre (the engine cylinder). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	TSoftObjectPtr<UStaticMesh> TreeMesh;
+	TSoftObjectPtr<UStaticMesh> TrunkMesh;
+
+	/** A spike 100 cm long along +Z, thick end at the bottom, pivot in the centre (the engine cone). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	TSoftObjectPtr<UStaticMesh> LimbMesh;
 
 	/** Reads per-instance custom data: 0 birth time, 1-3 lineage colour, 4 species hue, 5 wither time (0 = alive). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UMaterialInterface> TreeMaterial;
 
-	/** Instances created up front. The pool grows if a forest ever needs more. */
+	/** For the scenery forest beyond the edge. Parameters "Color" (vector) and "Glow" (scalar). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	TSoftObjectPtr<UMaterialInterface> BeyondMaterial;
+
+	/** Trees created up front. The pool grows if a forest ever needs more. */
 	UPROPERTY(EditAnywhere, Category = "Forest", meta = (ClampMin = 1))
-	int32 PoolSize = 512;
+	int32 PoolSize = 384;
 
-	/** Seconds a newborn tree takes to rise out of the ground. */
+	/**
+	 * Seconds a newborn takes to come up: a thin shoot rises, then it thickens, then the limbs open one by one.
+	 * (The server blocks the cell from the first moment; this is only how it looks.)
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float GrowSeconds = 0.3f;
+	float GrowSeconds = 1.8f;
 
-	/** Seconds a dead tree takes to sink. */
+	/** Seconds a dead tree takes to droop, thin out and fall in on itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float WitherSeconds = 0.5f;
+	float WitherSeconds = 1.2f;
 
 	/** Generations until a tree is fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float FullGrownGens = 150.f;
 
-	/**
-	 * Width in cells: newborn and fully grown. A live cell blocks the whole cell from the moment it is born,
-	 * so the tree fills its cell: what stops you is what you see, and a thicket closes the view.
-	 */
+	/** How fast a tree eases toward the size its age calls for (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D WidthCells = FVector2D(0.86, 1.0);
+	float AgeEaseSpeed = 1.5f;
 
-	/** Height in cells: newborn and fully grown. Even a newborn stands above eye level. */
+	/** Trunk thickness in cells. Near 1, neighbouring trunks close into a wall with only slits between them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D HeightCells = FVector2D(1.7, 5.5);
+	float TrunkWidthCells = 0.92f;
+
+	/** Trunk height in cells: newborn and fully grown. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	FVector2D HeightCells = FVector2D(2.0, 5.0);
 
 	/** Each tree's height varies by up to this fraction, so the treeline is ragged. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
 	float HeightVariation = 0.3f;
+
+	/** Limb length in cells: shortest and longest. Long limbs reach over the paths and close the sky. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	FVector2D LimbLengthCells = FVector2D(0.7, 1.9);
+
+	/** Limbs never start lower than this (cm), so nothing pokes through the walker's head. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float MinLimbHeight = 235.f;
 
 	/** How much of the lineage hue survives (0 = grey). The forest is dark; only the hue tells the lineages apart. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
@@ -76,14 +102,34 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
 	float ColorBrightness = 0.3f;
 
+	/** Scenery trees are drawn this many cells around the walker, outside the edge of the space only. 0 turns them off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond", meta = (ClampMin = 0))
+	int32 BeyondRangeCells = 18;
+
+	/** Share of the cells beyond the edge that hold a scenery tree. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond", meta = (ClampMin = 0, ClampMax = 1))
+	float BeyondDensity = 0.36f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond")
+	FLinearColor BeyondColor = FLinearColor(0.02f, 0.022f, 0.02f);
+
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
-	TObjectPtr<UInstancedStaticMeshComponent> Instances;
+	TObjectPtr<UInstancedStaticMeshComponent> Trunks;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UInstancedStaticMeshComponent> Limbs;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UInstancedStaticMeshComponent> BeyondTrunks;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UInstancedStaticMeshComponent> BeyondLimbs;
 
 private:
 	struct FTree
 	{
-		/** False while the instance sits hidden in the pool. */
+		/** False while the tree's instances sit hidden in the pool. */
 		bool bUsed = false;
 		FIntPoint Cell = FIntPoint::ZeroValue;
 		int32 Born = 0;
@@ -92,27 +138,44 @@ private:
 		double BirthTime = 0.0;
 		/** 0 while alive. */
 		double DeathTime = 0.0;
+		/** 0..1 size currently drawn; eases toward the size the tree's age calls for. */
+		double ShownSize = 0.0;
 	};
 
 	void HandleSnapshot(const FForestSnapshot& Snapshot);
 	void HandleDiff(int32 InGen, const TArray<FIntPoint>& Deaths, const TArray<FForestCell>& Births);
+	void HandleSpace(const FForestSpace& Space);
 	void HandleSpecies(int32 Id, float Hue);
 	void HandleForget(int32 Id);
 
-	void Plant(const FForestCell& Cell, double BirthTime);
+	void Plant(const FForestCell& Cell, double BirthTime, bool bFullSize);
 	void Kill(const FIntPoint& Cell, double Now);
 	void Release(int32 Index);
 	int32 Acquire();
 	void WriteData(int32 Index);
-	void WriteTransform(int32 Index, double Now);
+	void WriteTransforms(int32 Index, double Now);
+	double SizeForAge(int32 Born) const;
 
+	/**
+	 * The whole look of one tree. Size 0..1 is its age, Grow 0..1 its first seconds, Alive 1..0 its last ones.
+	 * Everything random comes from the cell, so a tree keeps its shape for as long as it stands.
+	 */
+	void Shape(const FIntPoint& Cell, double Size, double Grow, double Alive, FTransform& OutTrunk, FTransform* OutLimbs) const;
+
+	void RebuildBeyond();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BeyondMID;
+
+	/** Tree i owns trunk instance i and limb instances i * LimbsPerTree onward. Instances are hidden, never removed. */
 	TArray<FTree> Trees;
 	TMap<FIntPoint, int32> Live;
 	TArray<int32> Free;
-	/** Instances still growing or withering: their transforms change every frame. */
-	TSet<int32> Animating;
 	TMap<int32, float> SpeciesHue;
 	TSet<int32> Forgotten;
 	int32 Gen = 0;
-	bool bAllDirty = false;
+
+	bool bBeyondDirty = false;
+	double LastBeyondTime = -1000.0;
+	FIntPoint BeyondCentre = FIntPoint(MAX_int32, MAX_int32);
 };

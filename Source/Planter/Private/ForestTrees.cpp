@@ -5,11 +5,16 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "ForestLink.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
 namespace
 {
 	constexpr int32 NumTreeFloats = 6;
+
+	const FTransform Hidden(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
 
 	/** Same lineage colours as the 2D client: human amber, AI blue-violet, wild green. */
 	FLinearColor LineageColor(const FForestCell& Cell)
@@ -24,10 +29,37 @@ namespace
 			static_cast<uint8>(FMath::Clamp(Mix.Z, 0.f, 255.f))));
 	}
 
-	/** A stable pseudo-random 0..1 per cell, so trees do not all face the same way. */
-	float CellNoise(const FIntPoint& Cell)
+	/** Slow at both ends. */
+	double Ease(double T)
 	{
-		return (GetTypeHash(Cell) & 0xffff) / 65535.f;
+		T = FMath::Clamp(T, 0.0, 1.0);
+		return T * T * (3.0 - 2.0 * T);
+	}
+
+	/** A small repeatable random stream, seeded by the cell. */
+	struct FCellRandom
+	{
+		uint32 State;
+
+		explicit FCellRandom(const FIntPoint& Cell)
+			: State(GetTypeHash(Cell) * 2654435761u + 0x9e3779b9u)
+		{
+		}
+
+		double Next()
+		{
+			State = State * 1664525u + 1013904223u;
+			return ((State >> 8) & 0xffff) / 65535.0;
+		}
+	};
+
+	void SetUpInstances(UInstancedStaticMeshComponent* Component)
+	{
+		Component->SetMobility(EComponentMobility::Movable);
+		// The walker collides against the cell table, never against these meshes.
+		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Component->SetGenerateOverlapEvents(false);
+		Component->SetCanEverAffectNavigation(false);
 	}
 }
 
@@ -35,38 +67,63 @@ AForestTrees::AForestTrees()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	Instances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Instances"));
-	SetRootComponent(Instances);
-	Instances->SetMobility(EComponentMobility::Movable);
-	// The walker collides against the cell table, never against these meshes.
-	Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Instances->SetGenerateOverlapEvents(false);
-	Instances->SetCanEverAffectNavigation(false);
-	Instances->SetNumCustomDataFloats(NumTreeFloats);
+	Trunks = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Trunks"));
+	SetRootComponent(Trunks);
+	Limbs = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Limbs"));
+	Limbs->SetupAttachment(Trunks);
+	BeyondTrunks = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("BeyondTrunks"));
+	BeyondTrunks->SetupAttachment(Trunks);
+	BeyondLimbs = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("BeyondLimbs"));
+	BeyondLimbs->SetupAttachment(Trunks);
 
-	TreeMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cube.Cube")));
+	for (UInstancedStaticMeshComponent* Component : { Trunks.Get(), Limbs.Get(), BeyondTrunks.Get(), BeyondLimbs.Get() })
+	{
+		SetUpInstances(Component);
+	}
+	Trunks->SetNumCustomDataFloats(NumTreeFloats);
+	Limbs->SetNumCustomDataFloats(NumTreeFloats);
+	// Scenery in the fog does not need shadows.
+	BeyondTrunks->SetCastShadow(false);
+	BeyondLimbs->SetCastShadow(false);
+
+	TrunkMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
+	LimbMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cone.Cone")));
 	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestTree.M_ForestTree")));
+	BeyondMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
 }
 
 void AForestTrees::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (UStaticMesh* Mesh = TreeMesh.LoadSynchronous())
-	{
-		Instances->SetStaticMesh(Mesh);
-	}
+	UStaticMesh* Trunk = TrunkMesh.LoadSynchronous();
+	UStaticMesh* Limb = LimbMesh.LoadSynchronous();
+	Trunks->SetStaticMesh(Trunk);
+	BeyondTrunks->SetStaticMesh(Trunk);
+	Limbs->SetStaticMesh(Limb);
+	BeyondLimbs->SetStaticMesh(Limb);
+
 	if (UMaterialInterface* Material = TreeMaterial.LoadSynchronous())
 	{
-		Instances->SetMaterial(0, Material);
+		Trunks->SetMaterial(0, Material);
+		Limbs->SetMaterial(0, Material);
 	}
 	else
 	{
 		UE_LOG(LogForest, Warning, TEXT("Tree material %s is missing: trees will not show their lineage colour"), *TreeMaterial.ToString());
 	}
-	Instances->SetNumCustomDataFloats(NumTreeFloats);
+	if (UMaterialInterface* Material = BeyondMaterial.LoadSynchronous())
+	{
+		BeyondMID = UMaterialInstanceDynamic::Create(Material, this);
+		BeyondMID->SetVectorParameterValue(TEXT("Color"), BeyondColor);
+		BeyondMID->SetScalarParameterValue(TEXT("Glow"), 0.f);
+		BeyondTrunks->SetMaterial(0, BeyondMID);
+		BeyondLimbs->SetMaterial(0, BeyondMID);
+	}
+	Trunks->SetNumCustomDataFloats(NumTreeFloats);
+	Limbs->SetNumCustomDataFloats(NumTreeFloats);
 
-	// Fill the pool with hidden instances.
+	// Fill the pool with hidden trees.
 	TArray<int32> Prefilled;
 	Prefilled.Reserve(PoolSize);
 	for (int32 I = 0; I < PoolSize; ++I)
@@ -79,6 +136,7 @@ void AForestTrees::BeginPlay()
 	{
 		Link->OnSnapshot.AddUObject(this, &AForestTrees::HandleSnapshot);
 		Link->OnDiff.AddUObject(this, &AForestTrees::HandleDiff);
+		Link->OnSpace.AddUObject(this, &AForestTrees::HandleSpace);
 		Link->OnSpecies.AddUObject(this, &AForestTrees::HandleSpecies);
 		Link->OnForget.AddUObject(this, &AForestTrees::HandleForget);
 	}
@@ -90,6 +148,7 @@ void AForestTrees::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Link->OnSnapshot.RemoveAll(this);
 		Link->OnDiff.RemoveAll(this);
+		Link->OnSpace.RemoveAll(this);
 		Link->OnSpecies.RemoveAll(this);
 		Link->OnForget.RemoveAll(this);
 	}
@@ -102,7 +161,11 @@ int32 AForestTrees::Acquire()
 	{
 		return Free.Pop(EAllowShrinking::No);
 	}
-	const int32 Index = Instances->AddInstance(FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector::ZeroVector));
+	const int32 Index = Trunks->AddInstance(Hidden);
+	for (int32 J = 0; J < LimbsPerTree; ++J)
+	{
+		Limbs->AddInstance(Hidden);
+	}
 	if (Trees.Num() <= Index)
 	{
 		Trees.SetNum(Index + 1);
@@ -112,22 +175,33 @@ int32 AForestTrees::Acquire()
 
 void AForestTrees::Release(int32 Index)
 {
-	// "Removing" a tree only hides its instance, so instance indices never shift.
+	// "Removing" a tree only hides its instances, so instance indices never shift.
 	Trees[Index] = FTree();
-	Instances->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector::ZeroVector), false, true, true);
-	Animating.Remove(Index);
+	Trunks->UpdateInstanceTransform(Index, Hidden, false, false, true);
+	for (int32 J = 0; J < LimbsPerTree; ++J)
+	{
+		Limbs->UpdateInstanceTransform(Index * LimbsPerTree + J, Hidden, false, false, true);
+	}
 	Free.Add(Index);
 }
 
-void AForestTrees::Plant(const FForestCell& Cell, double BirthTime)
+double AForestTrees::SizeForAge(int32 Born) const
+{
+	const double Age = FMath::Max(0, Gen - Born);
+	return FMath::Min(1.0, FMath::Loge(1.0 + Age) / FMath::Loge(1.0 + FMath::Max(1.f, FullGrownGens)));
+}
+
+void AForestTrees::Plant(const FForestCell& Cell, double BirthTime, bool bFullSize)
 {
 	const FIntPoint Key(Cell.X, Cell.Y);
 	int32 Index;
+	double ShownSize = bFullSize ? SizeForAge(Cell.Born) : 0.0;
 	if (const int32* Existing = Live.Find(Key))
 	{
-		// A birth on a live cell overwrites it in place; it does not grow again.
+		// A birth on a live cell overwrites it in place; it does not sprout again.
 		Index = *Existing;
 		BirthTime = Trees[Index].BirthTime;
+		ShownSize = Trees[Index].ShownSize;
 	}
 	else
 	{
@@ -143,8 +217,8 @@ void AForestTrees::Plant(const FForestCell& Cell, double BirthTime)
 	Tree.Lineage = LineageColor(Cell);
 	Tree.BirthTime = BirthTime;
 	Tree.DeathTime = 0.0;
+	Tree.ShownSize = ShownSize;
 	WriteData(Index);
-	Animating.Add(Index);
 }
 
 void AForestTrees::Kill(const FIntPoint& Cell, double Now)
@@ -154,7 +228,6 @@ void AForestTrees::Kill(const FIntPoint& Cell, double Now)
 	{
 		Trees[Index].DeathTime = Now;
 		WriteData(Index);
-		Animating.Add(Index);
 	}
 }
 
@@ -170,27 +243,104 @@ void AForestTrees::WriteData(int32 Index)
 	const float* Hue = Tree.Species != 0 ? SpeciesHue.Find(Tree.Species) : nullptr;
 	const float Data[NumTreeFloats] = {
 		static_cast<float>(Tree.BirthTime), Color.R, Color.G, Color.B, Hue ? *Hue : -1.f, static_cast<float>(Tree.DeathTime) };
-	Instances->SetCustomData(Index, MakeArrayView(Data, NumTreeFloats), true);
+	const TArrayView<const float> View = MakeArrayView(Data, NumTreeFloats);
+	Trunks->SetCustomData(Index, View, true);
+	for (int32 J = 0; J < LimbsPerTree; ++J)
+	{
+		Limbs->SetCustomData(Index * LimbsPerTree + J, View, true);
+	}
 }
 
-void AForestTrees::WriteTransform(int32 Index, double Now)
+void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double Alive, FTransform& OutTrunk, FTransform* OutLimbs) const
+{
+	FCellRandom Random(Cell);
+	const double CellSize = Forest::CellSize;
+
+	// --- the trunk: a thin shoot goes up first, and only then does it fill out
+	const double Ragged = 1.0 + (Random.Next() - 0.5) * 2.0 * HeightVariation;
+	const double FullHeight = CellSize * FMath::Lerp(HeightCells.X, HeightCells.Y, Size) * Ragged;
+	const double Rise = Ease(Grow / 0.55);
+	const double Fill = 0.1 + 0.9 * Ease((Grow - 0.2) / 0.8);
+	// Dying, it sags and thins away to nothing.
+	const double Height = FullHeight * Rise * FMath::Lerp(0.45, 1.0, Alive);
+	const double Width = CellSize * TrunkWidthCells * Fill * Alive;
+
+	// No trunk stands quite straight; a dying one keels over.
+	const double LeanYaw = Random.Next() * UE_DOUBLE_TWO_PI;
+	const double LeanAngle = FMath::DegreesToRadians(Random.Next() * 4.0 + (1.0 - Alive) * 22.0);
+	const FVector Up(FMath::Cos(LeanYaw) * FMath::Sin(LeanAngle), FMath::Sin(LeanYaw) * FMath::Sin(LeanAngle), FMath::Cos(LeanAngle));
+	const FQuat UpRotation = FRotationMatrix::MakeFromZ(Up).ToQuat();
+	const FVector Base = Forest::ToWorld(Cell.X + 0.5, Cell.Y + 0.5);
+
+	if (Height < 1.0 || Width < 0.5)
+	{
+		OutTrunk = Hidden;
+		for (int32 J = 0; J < LimbsPerTree; ++J)
+		{
+			OutLimbs[J] = Hidden;
+		}
+		return;
+	}
+
+	// Both meshes are 100 cm long and 100 cm across with the pivot in the centre.
+	OutTrunk = FTransform(UpRotation, Base + Up * (Height * 0.5), FVector(Width / 100.0, Width / 100.0, Height / 100.0));
+
+	// --- slot 0: the trunk tapers to a point instead of ending in a flat cut
+	const double TipLength = CellSize * FMath::Lerp(0.6, 1.3, Random.Next()) * Rise * Alive;
+	OutLimbs[0] = TipLength > 1.0
+		? FTransform(UpRotation, Base + Up * (Height + TipLength * 0.5), FVector(Width / 100.0, Width / 100.0, TipLength / 100.0))
+		: Hidden;
+
+	// --- side limbs: they open one after another once the trunk stands, and an older tree carries more of them
+	for (int32 J = 1; J < LimbsPerTree; ++J)
+	{
+		// Draw the same numbers every time, whether or not this limb shows yet.
+		const double HeightShare = FMath::Lerp(0.5, 0.97, Random.Next());
+		const double Yaw = Random.Next() * UE_DOUBLE_TWO_PI;
+		const double RestElevation = FMath::Lerp(14.0, 58.0, Random.Next());
+		const double LengthCells = FMath::Lerp(LimbLengthCells.X, LimbLengthCells.Y, Random.Next());
+		const double Thickness = FMath::Lerp(0.16, 0.32, Random.Next());
+
+		const double NeedsSize = 0.55 * (J - 1) / FMath::Max(1, LimbsPerTree - 2);
+		const double Grown = FMath::Clamp((Size - NeedsSize) / 0.2 + (J <= 2 ? 1.0 : 0.0), 0.0, 1.0);
+		const double Open = Ease((Grow - (0.4 + 0.07 * J)) / 0.35) * Grown;
+		const double AttachHeight = FMath::Max(HeightShare * Height, static_cast<double>(MinLimbHeight));
+		const double Length = CellSize * LengthCells * Open * FMath::Lerp(0.55, 1.0, Size) * FMath::Lerp(0.3, 1.0, Alive);
+
+		if (Length < 2.0 || AttachHeight > Height)
+		{
+			OutLimbs[J] = Hidden;
+			continue;
+		}
+
+		// A limb starts folded up against the trunk and swings out; a dying one droops.
+		const double Elevation = FMath::DegreesToRadians(FMath::Lerp(84.0, RestElevation, Open) - (1.0 - Alive) * 75.0);
+		const FVector Direction(FMath::Cos(Yaw) * FMath::Cos(Elevation), FMath::Sin(Yaw) * FMath::Cos(Elevation), FMath::Sin(Elevation));
+		const double Girth = Width * Thickness;
+		OutLimbs[J] = FTransform(FRotationMatrix::MakeFromZ(Direction).ToQuat(),
+			Base + Up * AttachHeight + Direction * (Length * 0.5), FVector(Girth / 100.0, Girth / 100.0, Length / 100.0));
+	}
+}
+
+void AForestTrees::WriteTransforms(int32 Index, double Now)
 {
 	const FTree& Tree = Trees[Index];
-	const double Age = FMath::Max(0, Gen - Tree.Born);
-	const double Size = FMath::Min(1.0, FMath::Loge(1.0 + Age) / FMath::Loge(1.0 + FMath::Max(1.f, FullGrownGens)));
 	const double Grow = GrowSeconds > 0.f ? FMath::Clamp((Now - Tree.BirthTime) / GrowSeconds, 0.0, 1.0) : 1.0;
-	const double Alive = Tree.DeathTime > 0.0 && WitherSeconds > 0.f ? 1.0 - FMath::Clamp((Now - Tree.DeathTime) / WitherSeconds, 0.0, 1.0)
-		: (Tree.DeathTime > 0.0 ? 0.0 : 1.0);
+	double Alive = 1.0;
+	if (Tree.DeathTime > 0.0)
+	{
+		Alive = WitherSeconds > 0.f ? 1.0 - Ease((Now - Tree.DeathTime) / WitherSeconds) : 0.0;
+	}
 
-	const double Width = Forest::CellSize * FMath::Lerp(WidthCells.X, WidthCells.Y, Size) * FMath::Lerp(0.6, 1.0, Alive);
-	const double Ragged = 1.0 + (CellNoise(Tree.Cell) - 0.5) * 2.0 * HeightVariation;
-	const double Height = Forest::CellSize * FMath::Lerp(HeightCells.X, HeightCells.Y, Size) * Ragged * Grow * Alive;
+	FTransform Trunk;
+	FTransform TreeLimbs[LimbsPerTree];
+	Shape(Tree.Cell, Tree.ShownSize, Grow, Alive, Trunk, TreeLimbs);
 
-	// The engine cube is 100 cm with its pivot in the centre. Trees stay square to the grid so neighbours close up.
-	const FVector Location = Forest::ToWorld(Tree.Cell.X + 0.5, Tree.Cell.Y + 0.5, Height * 0.5);
-	const FRotator Rotation = FRotator::ZeroRotator;
-	const FVector Scale(Width / 100.0, Width / 100.0, Height / 100.0);
-	Instances->UpdateInstanceTransform(Index, FTransform(Rotation, Location, Scale), false, true, true);
+	Trunks->UpdateInstanceTransform(Index, Trunk, false, false, true);
+	for (int32 J = 0; J < LimbsPerTree; ++J)
+	{
+		Limbs->UpdateInstanceTransform(Index * LimbsPerTree + J, TreeLimbs[J], false, false, true);
+	}
 }
 
 void AForestTrees::Tick(float DeltaSeconds)
@@ -198,39 +348,117 @@ void AForestTrees::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	const double Now = GetWorld()->GetTimeSeconds();
+	const double Blend = FMath::Clamp(static_cast<double>(DeltaSeconds) * AgeEaseSpeed, 0.0, 1.0);
+	bool bChanged = false;
 
-	if (bAllDirty)
+	for (int32 Index = 0; Index < Trees.Num(); ++Index)
 	{
-		// A new generation: every tree is one generation older.
-		bAllDirty = false;
-		for (const TPair<FIntPoint, int32>& Pair : Live)
+		FTree& Tree = Trees[Index];
+		if (!Tree.bUsed)
 		{
-			WriteTransform(Pair.Value, Now);
+			continue;
 		}
-	}
-
-	for (auto It = Animating.CreateIterator(); It; ++It)
-	{
-		const int32 Index = *It;
-		const FTree& Tree = Trees[Index];
 		if (Tree.DeathTime > 0.0)
 		{
 			if (Now - Tree.DeathTime >= WitherSeconds)
 			{
-				It.RemoveCurrent();
-				Trees[Index] = FTree();
-				Instances->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector::ZeroVector), false, true, true);
-				Free.Add(Index);
+				Release(Index);
+				bChanged = true;
 				continue;
 			}
 		}
-		else if (Now - Tree.BirthTime >= GrowSeconds)
+		else
 		{
-			WriteTransform(Index, Now);
-			It.RemoveCurrent();
-			continue;
+			// Growing older is gradual, not a step every generation.
+			const double Wanted = SizeForAge(Tree.Born);
+			const bool bSettled = FMath::IsNearlyEqual(Tree.ShownSize, Wanted, 0.0005) && Now - Tree.BirthTime > GrowSeconds + 0.1;
+			if (bSettled)
+			{
+				continue;
+			}
+			Tree.ShownSize += (Wanted - Tree.ShownSize) * Blend;
 		}
-		WriteTransform(Index, Now);
+		WriteTransforms(Index, Now);
+		bChanged = true;
+	}
+
+	if (bChanged)
+	{
+		Trunks->MarkRenderStateDirty();
+		Limbs->MarkRenderStateDirty();
+	}
+
+	// The scenery forest follows the walker and the edge of the space, a few times a second at most.
+	if (BeyondRangeCells > 0 && Now - LastBeyondTime > 0.35)
+	{
+		FIntPoint Centre = BeyondCentre;
+		if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+		{
+			const FVector Location = Pawn->GetActorLocation();
+			Centre = FIntPoint(FMath::FloorToInt32(Location.X / Forest::CellSize), FMath::FloorToInt32(Location.Y / Forest::CellSize));
+		}
+		const bool bWalkedFar = FMath::Abs(Centre.X - BeyondCentre.X) + FMath::Abs(Centre.Y - BeyondCentre.Y) >= 2;
+		if (bBeyondDirty || bWalkedFar)
+		{
+			BeyondCentre = Centre;
+			bBeyondDirty = false;
+			LastBeyondTime = Now;
+			RebuildBeyond();
+		}
+	}
+}
+
+void AForestTrees::RebuildBeyond()
+{
+	BeyondTrunks->ClearInstances();
+	BeyondLimbs->ClearInstances();
+
+	const UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr;
+	if (!Link || !Link->GetSpace().bValid)
+	{
+		return;
+	}
+	const FForestSpace& Space = Link->GetSpace();
+
+	TArray<FTransform> TrunkTransforms;
+	TArray<FTransform> LimbTransforms;
+	FTransform Trunk;
+	FTransform TreeLimbs[LimbsPerTree];
+
+	for (int32 Y = BeyondCentre.Y - BeyondRangeCells; Y <= BeyondCentre.Y + BeyondRangeCells; ++Y)
+	{
+		for (int32 X = BeyondCentre.X - BeyondRangeCells; X <= BeyondCentre.X + BeyondRangeCells; ++X)
+		{
+			// Only where nothing real can stand: a full cell beyond the edge. The fog is solid there.
+			if (Space.Contains(X + 0.5, Y + 0.5, -1.0))
+			{
+				continue;
+			}
+			const FIntPoint Cell(X, Y);
+			FCellRandom Random(FIntPoint(X * 7 + 3, Y * 13 - 5));
+			if (Random.Next() > BeyondDensity)
+			{
+				continue;
+			}
+			Shape(Cell, FMath::Lerp(0.35, 1.0, Random.Next()), 1.0, 1.0, Trunk, TreeLimbs);
+			TrunkTransforms.Add(Trunk);
+			for (const FTransform& Limb : TreeLimbs)
+			{
+				if (!Limb.GetScale3D().IsNearlyZero())
+				{
+					LimbTransforms.Add(Limb);
+				}
+			}
+		}
+	}
+
+	if (TrunkTransforms.Num() > 0)
+	{
+		BeyondTrunks->AddInstances(TrunkTransforms, false, false);
+	}
+	if (LimbTransforms.Num() > 0)
+	{
+		BeyondLimbs->AddInstances(LimbTransforms, false, false);
 	}
 }
 
@@ -238,7 +466,7 @@ void AForestTrees::HandleSnapshot(const FForestSnapshot& Snapshot)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
 
-	// Clear everything, then load: no wither animation for a forest that is being replaced.
+	// Clear everything, then load: no withering for a forest that is being replaced.
 	for (int32 Index = 0; Index < Trees.Num(); ++Index)
 	{
 		if (Trees[Index].bUsed)
@@ -247,22 +475,28 @@ void AForestTrees::HandleSnapshot(const FForestSnapshot& Snapshot)
 		}
 	}
 	Live.Reset();
-	Animating.Reset();
 	Forgotten.Reset();
 	SpeciesHue = Snapshot.SpeciesHue;
 	Gen = Snapshot.Gen;
 
 	for (const FForestCell& Cell : Snapshot.Cells)
 	{
-		// Already standing: skip the growing animation.
-		Plant(Cell, Now - GrowSeconds - 1.0);
+		// Already standing: no sprouting.
+		Plant(Cell, Now - GrowSeconds - 1.0, true);
 	}
-	bAllDirty = true;
+	for (const TPair<FIntPoint, int32>& Pair : Live)
+	{
+		WriteTransforms(Pair.Value, Now);
+	}
+	Trunks->MarkRenderStateDirty();
+	Limbs->MarkRenderStateDirty();
+	bBeyondDirty = true;
 }
 
 void AForestTrees::HandleDiff(int32 InGen, const TArray<FIntPoint>& Deaths, const TArray<FForestCell>& Births)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
+	Gen = InGen;
 	// Deaths first, then births: the protocol's order.
 	for (const FIntPoint& Cell : Deaths)
 	{
@@ -270,13 +504,14 @@ void AForestTrees::HandleDiff(int32 InGen, const TArray<FIntPoint>& Deaths, cons
 	}
 	for (const FForestCell& Cell : Births)
 	{
-		Plant(Cell, Now);
+		Plant(Cell, Now, false);
 	}
-	if (InGen != Gen)
-	{
-		Gen = InGen;
-		bAllDirty = true;
-	}
+}
+
+void AForestTrees::HandleSpace(const FForestSpace& Space)
+{
+	// The edge moved: the scenery beyond it has to follow.
+	bBeyondDirty = true;
 }
 
 void AForestTrees::HandleSpecies(int32 Id, float Hue)

@@ -1,5 +1,7 @@
-// The wall of the space and the ground inside it, as one procedural mesh that eases toward each new shape.
-// Beyond the wall there is nothing, so the ground stops at the wall too.
+// The edge of the space. In first person it is not a wall you can see: it is fog. The mist thickens as you near
+// the edge and is solid where the server stops you, and it thickens everywhere as the space closes in.
+// This actor drives the level's Exponential Height Fog from the server's shape, and lays ground that never ends.
+// (The old visible wall is still here behind bShowWall, for debugging against the 2D view.)
 
 #pragma once
 
@@ -8,6 +10,7 @@
 #include "ForestTypes.h"
 #include "ForestWall.generated.h"
 
+class UExponentialHeightFogComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UProceduralMeshComponent;
@@ -24,42 +27,94 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Inside the server's wall by at least Margin cells. Uses the exact server shape, not the eased visual one. */
+	/** Inside the server's edge by at least Margin cells. Uses the exact server shape. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	bool Contains(double X, double Y, double Margin = 0.0) const { return Space.Contains(X, Y, Margin); }
 
-	/** Unlit, translucent, two-sided; parameters "Color" (vector) and "Opacity" (scalar). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	TSoftObjectPtr<UMaterialInterface> WallMaterial;
+	/** Cells between the walker and the edge, straight outward. Negative once the edge has passed them. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetEdgeDistance() const { return static_cast<float>(EdgeDistance); }
+
+	/** The fog density being applied right now. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetFogDensity() const { return static_cast<float>(ShownDensity); }
+
+	// ---------- fog ----------
+
+	/** Fog density in the open, with the space at ease. About 3 / density = metres until things are gone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FogCalm = 1.3f;
+
+	/** Added everywhere as the space presses in (server pressure 0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FogPressure = 1.6f;
+
+	/** Added everywhere as the space nears collapse. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FogCollapse = 4.f;
+
+	/** Added at the very edge: here you cannot see your own light. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FogEdge = 90.f;
+
+	/** How many cells from the edge the mist begins to thicken. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.5))
+	float FogReachCells = 7.f;
+
+	/** Shape of the thickening: higher keeps the path clear for longer and then closes fast. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0.5))
+	float FogEdgeExponent = 2.6f;
+
+	/** How fast the fog follows (higher = snappier). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	float FogEaseSpeed = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FLinearColor FogColorCalm = FLinearColor(0.012f, 0.016f, 0.018f);
+
+	/** The mist takes this tint as the space nears collapse. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FLinearColor FogColorCollapse = FLinearColor(0.03f, 0.007f, 0.005f);
+
+	// ---------- ground ----------
 
 	/** Lit, two-sided; parameters "Color" (vector) and "Glow" (scalar). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UMaterialInterface> GroundMaterial;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	FLinearColor GroundColor = FLinearColor(0.03f, 0.036f, 0.03f);
+
+	/** The ground reaches this far past the space's centre: far beyond anything the fog lets you see. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float GroundRadiusCells = 400.f;
+
+	// ---------- the old visible wall (debug) ----------
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	bool bShowWall = false;
+
+	/** Unlit, translucent, two-sided; parameters "Color" (vector) and "Opacity" (scalar). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	TSoftObjectPtr<UMaterialInterface> WallMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float WallHeightCells = 9.f;
 
-	/** How fast the visual wall follows the server's shape (higher = snappier). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float EaseSpeed = 4.f;
 
-	/** The door can stand outside the wall and must stay visible through it. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug", meta = (ClampMin = 0, ClampMax = 1))
 	float WallOpacity = 0.6f;
 
-	/** The wall is unlit: this scales how strongly it glows next to the lit forest. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug", meta = (ClampMin = 0))
 	float WallBrightness = 0.04f;
 
-	/** Wall colour with room to spare, and close to collapse (same ramp as the 2D client). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	FLinearColor CalmColor = FLinearColor::FromSRGBColor(FColor(120, 220, 230));
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	FLinearColor CollapseColor = FLinearColor::FromSRGBColor(FColor(224, 96, 80));
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FLinearColor GroundColor = FLinearColor(0.035f, 0.045f, 0.035f);
 
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
@@ -69,6 +124,7 @@ private:
 	void HandleSnapshot(const FForestSnapshot& Snapshot);
 	void HandleSpace(const FForestSpace& InSpace);
 	void Rebuild();
+	void UpdateFog(float DeltaSeconds);
 	double ShownRadius(double Theta) const;
 
 	UPROPERTY(Transient)
@@ -77,9 +133,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> GroundMID;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UExponentialHeightFogComponent> Fog;
+
 	FForestSpace Space;
 	/** The radii currently drawn, easing toward Space.R. */
 	TArray<double> Shown;
 	bool bSectionsCreated = false;
 	bool bMoving = false;
+
+	double EdgeDistance = 0.0;
+	double ShownDensity = 0.0;
+	bool bFogStarted = false;
 };

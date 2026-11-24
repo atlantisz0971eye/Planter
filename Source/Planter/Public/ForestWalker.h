@@ -30,9 +30,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float EyeHeight = 160.f;
 
-	/** Degrees of turn per unit of mouse movement. */
+	/**
+	 * Turn speed for the mouse. The engine already scales raw mouse counts by 0.07 (AxisConfig in DefaultInput.ini),
+	 * so 0.7 here is about 0.05 degrees per count: a full turn in ~11 cm at 1600 DPI.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float MouseSensitivity = 0.12f;
+	float MouseSensitivity = 0.7f;
 
 	/** Degrees per second when turning with the arrow keys. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")

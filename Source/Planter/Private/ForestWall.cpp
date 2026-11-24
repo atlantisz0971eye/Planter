@@ -1,7 +1,12 @@
 #include "ForestWall.h"
 
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/GameInstance.h"
+#include "EngineUtils.h"
 #include "ForestLink.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -108,7 +113,10 @@ void AForestWall::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (!bMoving || !Space.bValid || Shown.Num() != Space.R.Num())
+	UpdateFog(DeltaSeconds);
+
+	// The ground never moves; only the debug wall follows the shape.
+	if (!bShowWall || !bMoving || !Space.bValid || Shown.Num() != Space.R.Num())
 	{
 		return;
 	}
@@ -126,6 +134,60 @@ void AForestWall::Tick(float DeltaSeconds)
 		bMoving = false;
 	}
 	Rebuild();
+}
+
+void AForestWall::UpdateFog(float DeltaSeconds)
+{
+	if (!Fog)
+	{
+		for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+		{
+			Fog = It->GetComponent();
+			break;
+		}
+		if (!Fog)
+		{
+			return;
+		}
+		// Even fog from the ground up: the default falloff leaves almost none at eye height.
+		Fog->SetFogHeightFalloff(0.001f);
+		Fog->SetStartDistance(0.f);
+		Fog->SetFogMaxOpacity(1.f);
+	}
+
+	double Wanted = FogCalm;
+	double Tight = 1.0;
+	if (Space.bValid)
+	{
+		// How far the walker still is from the edge, straight outward.
+		FVector Location = FVector::ZeroVector;
+		if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+		{
+			Location = Pawn->GetActorLocation();
+		}
+		const double Dx = Location.X / Forest::CellSize - Space.Cx;
+		const double Dy = Location.Y / Forest::CellSize - Space.Cy;
+		EdgeDistance = Space.WallAt(FMath::Atan2(Dy, Dx)) - FMath::Sqrt(Dx * Dx + Dy * Dy);
+
+		// 0 in the open, 1 where the server stops you (0.3 cells inside the edge).
+		const double Near = 1.0 - FMath::Clamp((EdgeDistance - 0.3) / FMath::Max(0.5f, FogReachCells), 0.0, 1.0);
+		Tight = FMath::Clamp((Space.REq - Space.Min) / 10.0, 0.0, 1.0);
+
+		Wanted = FogCalm
+			+ FogPressure * FMath::Clamp(Space.Pressure, 0.0, 1.0)
+			+ FogCollapse * FMath::Square(1.0 - Tight)
+			+ FogEdge * FMath::Pow(Near, static_cast<double>(FogEdgeExponent));
+	}
+
+	if (!bFogStarted)
+	{
+		bFogStarted = true;
+		ShownDensity = Wanted;
+	}
+	ShownDensity += (Wanted - ShownDensity) * FMath::Clamp(static_cast<double>(DeltaSeconds) * FogEaseSpeed, 0.0, 1.0);
+
+	Fog->SetFogDensity(static_cast<float>(ShownDensity));
+	Fog->SetFogInscatteringColor(FMath::Lerp(FogColorCollapse, FogColorCalm, static_cast<float>(Tight)));
 }
 
 double AForestWall::ShownRadius(double Theta) const
@@ -180,9 +242,11 @@ void AForestWall::Rebuild()
 		WallUVs.Add(FVector2D(U, 1.0));
 		WallUVs.Add(FVector2D(U, 0.0));
 
-		GroundVerts.Add(Foot);
+		// The ground does not stop at the edge: the forest is meant to feel endless.
+		const FVector Far = Centre + Dir * (GroundRadiusCells * Forest::CellSize);
+		GroundVerts.Add(Far);
 		GroundNormals.Add(FVector::UpVector);
-		GroundUVs.Add(FVector2D(Foot.X, Foot.Y) / Forest::CellSize);
+		GroundUVs.Add(FVector2D(Far.X, Far.Y) / Forest::CellSize);
 	}
 
 	const TArray<FLinearColor> NoColors;
@@ -211,6 +275,7 @@ void AForestWall::Rebuild()
 		{
 			Mesh->SetMaterial(GroundSection, GroundMID);
 		}
+		Mesh->SetMeshSectionVisible(WallSection, bShowWall);
 		bSectionsCreated = true;
 	}
 	else
