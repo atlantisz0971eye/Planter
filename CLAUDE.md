@@ -4,6 +4,42 @@
 
 最后更新：2026-11-24
 
+## 当前进度（新会话先看这里）
+
+工具链已全部搭好并验证通过，**游戏本身还没开始做**。
+
+| 环节 | 状态 |
+|---|---|
+| Claude ↔ UE 编辑器（Unreal MCP） | ✅ 2026-11-24 在 Claude 会话里实测：`search_subclasses` 查到了 `/Script/Planter.PlanterGameMode` |
+| Claude ↔ Blender（Blender MCP） | ✅ 已配置并实测过 `get_scene_info`。用之前需要用户在 Blender 里点 Connect |
+| C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
+| Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
+
+**下一步：** 和用户确定 Planter 的游戏设计（核心玩法、视角、规模），然后规划 C++ 类结构，从 GameMode、角色或 Pawn 这些基础类开始写。确定后把设计要点补到本文件里。
+
+### 新会话快速上手
+
+1. **确认用户已开好**：UE 编辑器打开了 Planter，并在控制台运行过 `ModelContextProtocol.StartServer`（自动启动目前不生效）；要用 Blender 的话，Blender 里已经点了 Connect。
+2. **加载 MCP 工具**：它们是延迟加载的，先用 ToolSearch 加载：
+   - Unreal：`select:mcp__unreal-mcp__list_toolsets,mcp__unreal-mcp__describe_toolset,mcp__unreal-mcp__call_tool`
+   - Blender：`select:mcp__blender__get_addon_status,mcp__blender__get_scene_info,mcp__blender__execute_blender_code,mcp__blender__look`
+   - 如果提示 `unreal-mcp` 还在连接，稍等后再用 ToolSearch 搜一次。不要直接判定为不可用。
+3. **Unreal 的调用方式**：先 `describe_toolset` 查看工具名和参数，再用 `call_tool` 调用。对象和类用 `{"refPath": "..."}` 表示。已验证可用的示例：
+   ```json
+   call_tool {
+     "toolset_name": "editor_toolset.toolsets.object.ObjectTools",
+     "tool_name": "search_subclasses",
+     "arguments": {"base_class": {"refPath": "/Script/Engine.GameModeBase"}, "class_name": "Planter"}
+   }
+   ```
+   返回 `{"returnValue":[{"refPath":"/Script/Planter.PlanterGameMode"}]}`。
+4. **快速自检**（PowerShell）：
+   ```powershell
+   Get-NetTCPConnection -LocalPort 8000 -State Listen   # Unreal MCP
+   Get-NetTCPConnection -LocalPort 9876 -State Listen   # Blender 插件
+   ```
+5. **git** 不在 PATH 上，要用 VS 自带的完整路径（见“版本控制”）。
+
 ## 环境概览
 
 | 项目 | 状态 / 位置 |
