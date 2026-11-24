@@ -1,6 +1,6 @@
-// Draws every live cell as a tree: one trunk and a handful of limbs, all instanced. Holds the local cell table
-// the walker collides against. Beyond the edge of the space it also draws a forest that is only scenery, so the
-// woods never seem to end; the fog (AForestWall) hides where one becomes the other.
+// Draws every live cell as a tree: a trunk, limbs in a rough spiral, and boughs of needles, all instanced.
+// Holds the local cell table the walker collides against. Beyond the edge of the space it also draws a forest
+// that is only scenery, so the woods never seem to end; the fog (AForestWall) hides where one becomes the other.
 
 #pragma once
 
@@ -20,8 +20,8 @@ class PLANTER_API AForestTrees : public AActor
 	GENERATED_BODY()
 
 public:
-	/** Limb slots per tree. Slot 0 is the tapering top of the trunk; the rest are side limbs. */
-	static constexpr int32 LimbsPerTree = 7;
+	/** Limb slots per tree. Slot 0 is the leader at the top of the trunk; the rest are side limbs. Each can carry one bough. */
+	static constexpr int32 LimbsPerTree = 12;
 
 	AForestTrees();
 
@@ -36,19 +36,24 @@ public:
 	int32 GetTreeCount() const { return Live.Num(); }
 
 	/**
-	 * Leave empty to use the trunk generated in code (a crooked, faceted column: plain cylinders looked like pencils).
-	 * A replacement must be upright, 100 cm tall and 100 cm across at the root, pivot in the centre.
+	 * Leave empty to use the trunk generated in code (a crooked column, flared at the root).
+	 * A replacement must be upright, 100 cm tall and 100 cm across at the root, pivot in the centre,
+	 * with U running once around and V down its length (the bark and the decay both rely on it).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UStaticMesh> TrunkMesh;
 
-	/** Leave empty to use the generated branch. A replacement: 100 cm long along +Z, thick end at the bottom, pivot in the centre. */
+	/** Leave empty to use the generated branch. A replacement: 100 cm long along +Z, thick end at the bottom, pivot in the centre, same UVs. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UStaticMesh> LimbMesh;
 
 	/** The bark. Reads per-instance custom data (see NumTreeFloats in the .cpp); scalar parameters "Brightness", "TileCm". */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	TSoftObjectPtr<UMaterialInterface> TreeMaterial;
+
+	/** The needles: a photographed fir bough on crossed cards, masked. Per-instance float 0 is how far gone it is; scalar parameter "Brightness". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	TSoftObjectPtr<UMaterialInterface> NeedleMaterial;
 
 	/** For the scenery forest beyond the edge. Parameters "Color" (vector) and "Glow" (scalar). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -59,15 +64,20 @@ public:
 	int32 PoolSize = 384;
 
 	/**
-	 * Seconds a newborn takes to come up: a thin shoot rises, then it thickens, then the limbs open one by one.
+	 * Seconds a newborn takes to come up: a thin shoot rises, then it thickens, then the limbs swing out from
+	 * the bottom up and the needles come in last.
 	 * (The server blocks the cell from the first moment; this is only how it looks.)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float GrowSeconds = 8.f;
 
-	/** Seconds a dead tree takes to droop, thin out and fall in on itself. */
+	/**
+	 * Seconds a dead tree takes to go. Nothing shrinks or keels over (that looked fake): the needles brown,
+	 * hang and drop; the limbs are eaten back from their tips; last the trunk is eaten down from the top,
+	 * its edge charred. The eating is done in the bark material.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float WitherSeconds = 5.f;
+	float WitherSeconds = 10.f;
 
 	/** Generations until a tree is fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -77,21 +87,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float AgeEaseSpeed = 0.35f;
 
-	/** Trunk thickness in cells. Near 1, neighbouring trunks close into a wall with only slits between them. */
+	/** Trunk thickness at the root, in cells. (A real trunk is thinner; it stays this wide until each cell also has undergrowth to explain why you cannot pass.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float TrunkWidthCells = 1.08f;
+	float TrunkWidthCells = 0.95f;
 
 	/** Trunk height in cells: newborn and fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D HeightCells = FVector2D(2.6, 6.0);
+	FVector2D HeightCells = FVector2D(3.2, 7.0);
 
 	/** Each tree's height varies by up to this fraction, so the treeline is ragged. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
-	float HeightVariation = 0.3f;
+	float HeightVariation = 0.25f;
 
-	/** Limb length in cells: shortest and longest. Long limbs reach over the paths and close the sky. */
+	/** Limb length in cells: at the top of the crown and at its base. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D LimbLengthCells = FVector2D(0.7, 1.9);
+	FVector2D LimbLengthCells = FVector2D(0.6, 2.1);
 
 	/** Limbs never start lower than this (cm), so nothing pokes through the walker's head. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -107,6 +117,14 @@ public:
 	/** Size of one repeat of the bark texture, in cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 10))
 	float BarkTileCm = 150.f;
+
+	/** How dark the needles are. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float NeedleBrightness = 0.45f;
+
+	/** Size of the boughs of needles (1 = as designed, 0 = bare trees). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float NeedleAmount = 1.f;
 
 	/** Scenery trees are drawn this many cells around the walker, outside the edge of the space only. 0 turns them off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Beyond", meta = (ClampMin = 0))
@@ -127,10 +145,16 @@ protected:
 	TObjectPtr<UInstancedStaticMeshComponent> Limbs;
 
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UInstancedStaticMeshComponent> Needles;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
 	TObjectPtr<UInstancedStaticMeshComponent> BeyondTrunks;
 
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
 	TObjectPtr<UInstancedStaticMeshComponent> BeyondLimbs;
+
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UInstancedStaticMeshComponent> BeyondNeedles;
 
 private:
 	struct FTree
@@ -151,6 +175,17 @@ private:
 		double ShownSize = 0.0;
 	};
 
+	/** Where every piece of one tree goes, and how far gone each is (0 alive .. 1 gone). */
+	struct FShape
+	{
+		FTransform Trunk;
+		float TrunkWither = 0.f;
+		FTransform Limbs[LimbsPerTree];
+		float LimbWither[LimbsPerTree];
+		FTransform Boughs[LimbsPerTree];
+		float BoughWither[LimbsPerTree];
+	};
+
 	void HandleSnapshot(const FForestSnapshot& Snapshot);
 	void HandleDiff(int32 InGen, const TArray<FIntPoint>& Deaths, const TArray<FForestCell>& Births);
 	void HandleSpace(const FForestSpace& Space);
@@ -166,10 +201,10 @@ private:
 	double SizeForAge(int32 Born) const;
 
 	/**
-	 * The whole look of one tree. Size 0..1 is its age, Grow 0..1 its first seconds, Alive 1..0 its last ones.
+	 * The whole look of one tree. Size 0..1 is its age, Grow 0..1 its first seconds, Decay 0..1 its last ones.
 	 * Everything random comes from the cell, so a tree keeps its shape for as long as it stands.
 	 */
-	void Shape(const FIntPoint& Cell, double Size, double Grow, double Alive, FTransform& OutTrunk, FTransform* OutLimbs) const;
+	void Shape(const FIntPoint& Cell, double Size, double Grow, double Decay, FShape& Out) const;
 
 	void RebuildBeyond();
 
@@ -179,7 +214,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BarkMID;
 
-	/** Tree i owns trunk instance i and limb instances i * LimbsPerTree onward. Instances are hidden, never removed. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> NeedleMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BeyondNeedleMID;
+
+	/** Tree i owns trunk instance i, and limb and needle instances i * LimbsPerTree onward. Instances are hidden, never removed. */
 	TArray<FTree> Trees;
 	TMap<FIntPoint, int32> Live;
 	TArray<int32> Free;

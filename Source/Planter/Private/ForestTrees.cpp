@@ -14,9 +14,12 @@
 
 namespace
 {
-	/** Per-instance floats: 0 birth time, 1-3 lineage (human, AI, wild), 4 species hue, 5 wither time,
+	/** Per-instance floats: 0 birth time, 1-3 lineage (human, AI, wild), 4 species hue, 5 wither (0 alive .. 1 gone),
 	 *  6 girth and 7 length of this instance in cm (so the bark keeps its scale however the piece is stretched). */
 	constexpr int32 NumTreeFloats = 8;
+
+	/** Per-instance floats of a bough of needles: 0 how far gone it is (0 alive .. 1 gone), 1 spare. */
+	constexpr int32 NumNeedleFloats = 2;
 
 	const FTransform Hidden(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
 
@@ -155,6 +158,63 @@ namespace
 		return Mesh;
 	}
 
+	/**
+	 * Two crossed cards for a photographed bough: one in the XZ plane, one in the YZ plane, both 100 cm square,
+	 * the bough's stem at the bottom (-Z) and its tip at the top. Same box and pivot as the other pieces.
+	 */
+	UStaticMesh* BuildCards(UObject* Outer, FName Name)
+	{
+		FMeshDescription Description;
+		FStaticMeshAttributes Attributes(Description);
+		Attributes.Register();
+		TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+		TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+		TVertexInstanceAttributesRef<FVector3f> Tangents = Attributes.GetVertexInstanceTangents();
+		TVertexInstanceAttributesRef<float> BinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+		TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+		const FPolygonGroupID Group = Description.CreatePolygonGroup();
+		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Needles");
+
+		const auto AddCard = [&](const FVector3f& Across, const FVector3f& Normal)
+		{
+			const FVector3f Up(0.f, 0.f, 1.f);
+			const FVector3f Corners[4] = { -Across * 50.f - Up * 50.f, Across * 50.f - Up * 50.f, Across * 50.f + Up * 50.f, -Across * 50.f + Up * 50.f };
+			const FVector2f Coordinates[4] = { {0.f, 1.f}, {1.f, 1.f}, {1.f, 0.f}, {0.f, 0.f} };
+			FVertexID Vertices[4];
+			for (int32 I = 0; I < 4; ++I)
+			{
+				Vertices[I] = Description.CreateVertex();
+				Positions[Vertices[I]] = Corners[I];
+			}
+			// The material is two-sided, so one winding is enough.
+			for (const TArray<int32>& Triangle : { TArray<int32>{0, 1, 2}, TArray<int32>{0, 2, 3} })
+			{
+				TArray<FVertexInstanceID> Instances;
+				for (const int32 I : Triangle)
+				{
+					const FVertexInstanceID Instance = Description.CreateVertexInstance(Vertices[I]);
+					Normals[Instance] = Normal;
+					Tangents[Instance] = Across;
+					BinormalSigns[Instance] = -1.f;
+					UVs[Instance] = Coordinates[I];
+					Instances.Add(Instance);
+				}
+				Description.CreateTriangle(Group, Instances);
+			}
+		};
+		AddCard(FVector3f(1.f, 0.f, 0.f), FVector3f(0.f, 1.f, 0.f));
+		AddCard(FVector3f(0.f, 1.f, 0.f), FVector3f(1.f, 0.f, 0.f));
+
+		UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer, Name, RF_Transient);
+		Mesh->GetStaticMaterials().Add(FStaticMaterial(nullptr, TEXT("Needles")));
+		UStaticMesh::FBuildMeshDescriptionsParams Params;
+		Params.bBuildSimpleCollision = false;
+		Params.bFastBuild = true;
+		const TArray<const FMeshDescription*> Descriptions = { &Description };
+		Mesh->BuildFromMeshDescriptions(Descriptions, Params);
+		return Mesh;
+	}
+
 	void SetUpInstances(UInstancedStaticMeshComponent* Component)
 	{
 		Component->SetMobility(EComponentMobility::Movable);
@@ -172,23 +232,30 @@ AForestTrees::AForestTrees()
 	Trunks = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Trunks"));
 	SetRootComponent(Trunks);
 	Limbs = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Limbs"));
-	Limbs->SetupAttachment(Trunks);
+	Needles = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Needles"));
 	BeyondTrunks = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("BeyondTrunks"));
-	BeyondTrunks->SetupAttachment(Trunks);
 	BeyondLimbs = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("BeyondLimbs"));
-	BeyondLimbs->SetupAttachment(Trunks);
+	BeyondNeedles = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("BeyondNeedles"));
 
-	for (UInstancedStaticMeshComponent* Component : { Trunks.Get(), Limbs.Get(), BeyondTrunks.Get(), BeyondLimbs.Get() })
+	for (UInstancedStaticMeshComponent* Component : { Trunks.Get(), Limbs.Get(), Needles.Get(), BeyondTrunks.Get(), BeyondLimbs.Get(), BeyondNeedles.Get() })
 	{
+		if (Component != Trunks)
+		{
+			Component->SetupAttachment(Trunks);
+		}
 		SetUpInstances(Component);
 	}
 	Trunks->SetNumCustomDataFloats(NumTreeFloats);
 	Limbs->SetNumCustomDataFloats(NumTreeFloats);
+	Needles->SetNumCustomDataFloats(NumNeedleFloats);
+	BeyondNeedles->SetNumCustomDataFloats(NumNeedleFloats);
 	// Scenery in the fog does not need shadows.
 	BeyondTrunks->SetCastShadow(false);
 	BeyondLimbs->SetCastShadow(false);
+	BeyondNeedles->SetCastShadow(false);
 
 	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestBark.M_ForestBark")));
+	NeedleMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestNeedles.M_ForestNeedles")));
 	BeyondMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
 }
 
@@ -200,8 +267,8 @@ void AForestTrees::BeginPlay()
 	UStaticMesh* Limb = LimbMesh.IsNull() ? nullptr : LimbMesh.LoadSynchronous();
 	if (!Trunk)
 	{
-		// Flared at the root, thick through the body, narrowing toward the top (which the tip limb continues).
-		const FVector2D Profile[] = { {0.0, 1.0}, {0.04, 0.9}, {0.12, 0.8}, {0.3, 0.76}, {0.5, 0.7}, {0.7, 0.58}, {0.86, 0.44}, {1.0, 0.3} };
+		// Flared at the root, thick through the body, narrowing toward the top (which the leader continues).
+		const FVector2D Profile[] = { {0.0, 1.0}, {0.03, 0.86}, {0.08, 0.76}, {0.2, 0.7}, {0.4, 0.64}, {0.6, 0.55}, {0.8, 0.43}, {1.0, 0.3} };
 		Trunk = BuildLathe(this, TEXT("GeneratedTrunk"), Profile, 18, 1871, 3.5f, 0.f);
 	}
 	if (!Limb)
@@ -210,10 +277,13 @@ void AForestTrees::BeginPlay()
 		const FVector2D Profile[] = { {0.0, 1.0}, {0.2, 0.8}, {0.45, 0.62}, {0.7, 0.4}, {0.88, 0.22}, {1.0, 0.0} };
 		Limb = BuildLathe(this, TEXT("GeneratedLimb"), Profile, 9, 4409, 5.f, 0.22f);
 	}
+	UStaticMesh* Cards = BuildCards(this, TEXT("GeneratedBough"));
 	Trunks->SetStaticMesh(Trunk);
 	BeyondTrunks->SetStaticMesh(Trunk);
 	Limbs->SetStaticMesh(Limb);
 	BeyondLimbs->SetStaticMesh(Limb);
+	Needles->SetStaticMesh(Cards);
+	BeyondNeedles->SetStaticMesh(Cards);
 
 	if (UMaterialInterface* Material = TreeMaterial.LoadSynchronous())
 	{
@@ -225,7 +295,21 @@ void AForestTrees::BeginPlay()
 	}
 	else
 	{
-		UE_LOG(LogForest, Warning, TEXT("Tree material %s is missing: trees will not show their lineage colour"), *TreeMaterial.ToString());
+		UE_LOG(LogForest, Warning, TEXT("Tree material %s is missing: trees will have no bark"), *TreeMaterial.ToString());
+	}
+	if (UMaterialInterface* Material = NeedleMaterial.LoadSynchronous())
+	{
+		NeedleMID = UMaterialInstanceDynamic::Create(Material, this);
+		NeedleMID->SetScalarParameterValue(TEXT("Brightness"), NeedleBrightness);
+		Needles->SetMaterial(0, NeedleMID);
+		// Scenery beyond the edge is only ever a shape in the fog.
+		BeyondNeedleMID = UMaterialInstanceDynamic::Create(Material, this);
+		BeyondNeedleMID->SetScalarParameterValue(TEXT("Brightness"), NeedleBrightness * 0.25f);
+		BeyondNeedles->SetMaterial(0, BeyondNeedleMID);
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Needle material %s is missing: crowns will be blank cards"), *NeedleMaterial.ToString());
 	}
 	if (UMaterialInterface* Material = BeyondMaterial.LoadSynchronous())
 	{
@@ -237,6 +321,8 @@ void AForestTrees::BeginPlay()
 	}
 	Trunks->SetNumCustomDataFloats(NumTreeFloats);
 	Limbs->SetNumCustomDataFloats(NumTreeFloats);
+	Needles->SetNumCustomDataFloats(NumNeedleFloats);
+	BeyondNeedles->SetNumCustomDataFloats(NumNeedleFloats);
 
 	// Fill the pool with hidden trees.
 	TArray<int32> Prefilled;
@@ -280,6 +366,7 @@ int32 AForestTrees::Acquire()
 	for (int32 J = 0; J < LimbsPerTree; ++J)
 	{
 		Limbs->AddInstance(Hidden);
+		Needles->AddInstance(Hidden);
 	}
 	if (Trees.Num() <= Index)
 	{
@@ -296,6 +383,7 @@ void AForestTrees::Release(int32 Index)
 	for (int32 J = 0; J < LimbsPerTree; ++J)
 	{
 		Limbs->UpdateInstanceTransform(Index * LimbsPerTree + J, Hidden, false, false, true);
+		Needles->UpdateInstanceTransform(Index * LimbsPerTree + J, Hidden, false, false, true);
 	}
 	Free.Add(Index);
 }
@@ -344,7 +432,6 @@ void AForestTrees::Kill(const FIntPoint& Cell, double Now)
 	if (Live.RemoveAndCopyValue(Cell, Index))
 	{
 		Trees[Index].DeathTime = Now;
-		WriteData(Index);
 	}
 }
 
@@ -363,9 +450,9 @@ void AForestTrees::WriteData(int32 Index)
 		Wild = 1.f - Human - Ai;
 	}
 	const float* Hue = Tree.Species != 0 ? SpeciesHue.Find(Tree.Species) : nullptr;
-	// Floats 6 and 7 belong to WriteTransforms: leave them alone here.
-	const float Data[6] = { static_cast<float>(Tree.BirthTime), Human, Ai, Wild, Hue ? *Hue : -1.f, static_cast<float>(Tree.DeathTime) };
-	for (int32 F = 0; F < 6; ++F)
+	// Floats 5, 6 and 7 belong to WriteTransforms: leave them alone here.
+	const float Data[5] = { static_cast<float>(Tree.BirthTime), Human, Ai, Wild, Hue ? *Hue : -1.f };
+	for (int32 F = 0; F < 5; ++F)
 	{
 		Trunks->SetCustomDataValue(Index, F, Data[F], true);
 		for (int32 J = 0; J < LimbsPerTree; ++J)
@@ -375,76 +462,120 @@ void AForestTrees::WriteData(int32 Index)
 	}
 }
 
-void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double Alive, FTransform& OutTrunk, FTransform* OutLimbs) const
+void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double Decay, FShape& Out) const
 {
 	FCellRandom Random(Cell);
 	const double CellSize = Forest::CellSize;
 
-	// --- the trunk: a thin shoot goes up first, and only then does it fill out
+	// --- growing: a thin shoot goes up first, and only then does it fill out
 	const double Ragged = 1.0 + (Random.Next() - 0.5) * 2.0 * HeightVariation;
 	const double FullHeight = CellSize * FMath::Lerp(HeightCells.X, HeightCells.Y, Size) * Ragged;
 	const double Rise = Ease(Grow / 0.55);
 	const double Fill = 0.1 + 0.9 * Ease((Grow - 0.2) / 0.8);
-	// Dying, it sags and thins away to nothing.
-	const double Height = FullHeight * Rise * FMath::Lerp(0.45, 1.0, Alive);
-	const double Width = CellSize * TrunkWidthCells * Fill * Alive;
+	const double Height = FullHeight * Rise;
+	const double Width = CellSize * TrunkWidthCells * Fill * FMath::Lerp(0.7, 1.0, Size);
 
-	// No trunk stands quite straight; a dying one keels over.
+	// --- dying: nothing shrinks and nothing bends over. The needles brown and come down first, then the limbs
+	// are eaten back from their tips, and last the trunk from the top; the material does the eating
+	// (it reads each piece's "wither", 0 = alive, 1 = gone).
+	const double BoughDecay = FMath::Clamp(Decay / 0.4, 0.0, 1.0);
+	Out.TrunkWither = static_cast<float>(FMath::Clamp((Decay - 0.45) / 0.55, 0.0, 1.0));
+
+	// No trunk stands quite straight.
 	const double LeanYaw = Random.Next() * UE_DOUBLE_TWO_PI;
-	const double LeanAngle = FMath::DegreesToRadians(Random.Next() * 4.0 + (1.0 - Alive) * 22.0);
+	const double LeanAngle = FMath::DegreesToRadians(Random.Next() * 3.0);
 	const FVector Up(FMath::Cos(LeanYaw) * FMath::Sin(LeanAngle), FMath::Sin(LeanYaw) * FMath::Sin(LeanAngle), FMath::Cos(LeanAngle));
 	const FQuat UpRotation = FRotationMatrix::MakeFromZ(Up).ToQuat();
 	const FVector Base = Forest::ToWorld(Cell.X + 0.5, Cell.Y + 0.5);
 
+	const double TipShare = FMath::Lerp(0.8, 1.5, Random.Next());
+	const double TopShare = FMath::Lerp(1.4, 2.1, Random.Next());
+	const double TopYaw = Random.Next() * UE_DOUBLE_TWO_PI;
+	const double Whorl = Random.Next() * UE_DOUBLE_TWO_PI;
+
 	if (Height < 1.0 || Width < 0.5)
 	{
-		OutTrunk = Hidden;
+		Out.Trunk = Hidden;
 		for (int32 J = 0; J < LimbsPerTree; ++J)
 		{
-			OutLimbs[J] = Hidden;
+			Out.Limbs[J] = Hidden;
+			Out.Boughs[J] = Hidden;
+			Out.LimbWither[J] = 0.f;
+			Out.BoughWither[J] = 0.f;
 		}
 		return;
 	}
 
-	// Both meshes are 100 cm long and 100 cm across with the pivot in the centre.
-	OutTrunk = FTransform(UpRotation, Base + Up * (Height * 0.5), FVector(Width / 100.0, Width / 100.0, Height / 100.0));
+	// All the meshes are 100 cm long and 100 cm across with the pivot in the centre.
+	Out.Trunk = FTransform(UpRotation, Base + Up * (Height * 0.5), FVector(Width / 100.0, Width / 100.0, Height / 100.0));
 
-	// --- slot 0: the trunk tapers to a point instead of ending in a flat cut
-	const double TipLength = CellSize * FMath::Lerp(0.6, 1.3, Random.Next()) * Rise * Alive;
-	// (The generated trunk is 0.3 of its width at the top.)
+	// --- slot 0: the leader. The trunk narrows into it (the generated trunk is 0.3 of its width at the top),
+	// and the fir's own top stands on it.
+	const double TipLength = CellSize * TipShare * Rise;
 	const double TipGirth = Width * 0.32;
-	OutLimbs[0] = TipLength > 1.0
+	Out.LimbWither[0] = static_cast<float>(FMath::Clamp((Decay - 0.3) / 0.4, 0.0, 1.0));
+	Out.BoughWither[0] = static_cast<float>(BoughDecay);
+	Out.Limbs[0] = TipLength > 1.0
 		? FTransform(UpRotation, Base + Up * (Height + TipLength * 0.5 - 2.0), FVector(TipGirth / 100.0, TipGirth / 100.0, TipLength / 100.0))
 		: Hidden;
+	const double TopLength = CellSize * TopShare * Ease((Grow - 0.5) / 0.5) * FMath::Lerp(0.6, 1.0, Size) * NeedleAmount;
+	Out.Boughs[0] = TopLength > 20.0
+		? FTransform(UpRotation * FQuat(FVector::UpVector, TopYaw),
+			Base + Up * (Height + TipLength * 0.3 + TopLength * 0.5) - FVector(0.0, 0.0, BoughDecay * BoughDecay * 150.0),
+			FVector(TopLength * 0.75 / 100.0, TopLength * 0.75 / 100.0, TopLength / 100.0))
+		: Hidden;
 
-	// --- side limbs: they open one after another once the trunk stands, and an older tree carries more of them
+	// --- side limbs, in a rough spiral up the trunk: long and sagging low in the crown, short and reaching
+	// near the top, which is what makes the outline a conifer's.
+	const int32 Sides = LimbsPerTree - 1;
 	for (int32 J = 1; J < LimbsPerTree; ++J)
 	{
 		// Draw the same numbers every time, whether or not this limb shows yet.
-		const double HeightShare = FMath::Lerp(0.5, 0.97, Random.Next());
-		const double Yaw = Random.Next() * UE_DOUBLE_TWO_PI;
-		const double RestElevation = FMath::Lerp(14.0, 58.0, Random.Next());
-		const double LengthCells = FMath::Lerp(LimbLengthCells.X, LimbLengthCells.Y, Random.Next());
-		const double Thickness = FMath::Lerp(0.16, 0.32, Random.Next());
+		const double Up01 = static_cast<double>(J - 1) / FMath::Max(1, Sides - 1);
+		const double HeightShare = FMath::Lerp(0.36, 0.97, Up01) + (Random.Next() - 0.5) * 0.05;
+		const double Yaw = Whorl + J * 2.39996 + (Random.Next() - 0.5) * 0.7;
+		const double RestElevation = FMath::Lerp(-10.0, 34.0, Up01) + (Random.Next() - 0.5) * 16.0;
+		const double LengthCells = FMath::Lerp(LimbLengthCells.Y, LimbLengthCells.X, FMath::Pow(Up01, 0.8)) * FMath::Lerp(0.8, 1.15, Random.Next());
+		const double Thickness = FMath::Lerp(0.2, 0.1, Up01) * FMath::Lerp(0.85, 1.2, Random.Next());
+		// Low in the crown some limbs are only dead stubs: short, and bare.
+		const bool bSnag = Random.Next() < 0.3 && Up01 < 0.45;
 
-		const double NeedsSize = 0.55 * (J - 1) / FMath::Max(1, LimbsPerTree - 2);
-		const double Grown = FMath::Clamp((Size - NeedsSize) / 0.2 + (J <= 2 ? 1.0 : 0.0), 0.0, 1.0);
-		const double Open = Ease((Grow - (0.4 + 0.07 * J)) / 0.35) * Grown;
+		const double Open = Ease((Grow - (0.35 + 0.04 * J)) / 0.3);
+		const double LimbDecay = FMath::Clamp((Decay - 0.12 - 0.02 * J) / 0.4, 0.0, 1.0);
 		const double AttachHeight = FMath::Max(HeightShare * Height, static_cast<double>(MinLimbHeight));
-		const double Length = CellSize * LengthCells * Open * FMath::Lerp(0.55, 1.0, Size) * FMath::Lerp(0.3, 1.0, Alive);
+		const double Length = CellSize * LengthCells * Open * FMath::Lerp(0.45, 1.0, Size) * (bSnag ? 0.3 : 1.0);
+		Out.LimbWither[J] = static_cast<float>(LimbDecay);
+		Out.BoughWither[J] = static_cast<float>(BoughDecay);
 
-		if (Length < 2.0 || AttachHeight > Height)
+		if (Length < 2.0 || AttachHeight > Height * 0.99)
 		{
-			OutLimbs[J] = Hidden;
+			Out.Limbs[J] = Hidden;
+			Out.Boughs[J] = Hidden;
 			continue;
 		}
 
-		// A limb starts folded up against the trunk and swings out; a dying one droops.
-		const double Elevation = FMath::DegreesToRadians(FMath::Lerp(84.0, RestElevation, Open) - (1.0 - Alive) * 75.0);
+		// A limb starts folded up against the trunk and swings out; a dying one sags a little, no more.
+		const double Elevation = FMath::DegreesToRadians(FMath::Lerp(82.0, RestElevation, Open) - LimbDecay * 18.0);
 		const FVector Direction(FMath::Cos(Yaw) * FMath::Cos(Elevation), FMath::Sin(Yaw) * FMath::Cos(Elevation), FMath::Sin(Elevation));
+		const FVector Attach = Base + Up * AttachHeight;
 		const double Girth = Width * Thickness;
-		OutLimbs[J] = FTransform(FRotationMatrix::MakeFromZ(Direction).ToQuat(),
-			Base + Up * AttachHeight + Direction * (Length * 0.5), FVector(Girth / 100.0, Girth / 100.0, Length / 100.0));
+		Out.Limbs[J] = FTransform(FRotationMatrix::MakeFromZ(Direction).ToQuat(),
+			Attach + Direction * (Length * 0.5), FVector(Girth / 100.0, Girth / 100.0, Length / 100.0));
+
+		// Its needles: one flat spray lying along the limb and past its tip. Dying, the spray hangs, then drops.
+		const double BoughLength = Length * 1.15 * NeedleAmount;
+		if (bSnag || BoughLength < 40.0)
+		{
+			Out.Boughs[J] = Hidden;
+			continue;
+		}
+		const double BoughElevation = Elevation - FMath::DegreesToRadians(6.0 + BoughDecay * 45.0);
+		const FVector BoughDirection(FMath::Cos(Yaw) * FMath::Cos(BoughElevation), FMath::Sin(Yaw) * FMath::Cos(BoughElevation), FMath::Sin(BoughElevation));
+		const FVector Sideways(-FMath::Sin(Yaw), FMath::Cos(Yaw), 0.0);
+		const double BoughWidth = BoughLength * 0.8;
+		Out.Boughs[J] = FTransform(FRotationMatrix::MakeFromZX(BoughDirection, Sideways).ToQuat(),
+			Attach + Direction * (Length * 0.25) + BoughDirection * (BoughLength * 0.5) - FVector(0.0, 0.0, BoughDecay * BoughDecay * 150.0),
+			FVector(BoughWidth / 100.0, BoughWidth / 100.0, BoughLength / 100.0));
 	}
 }
 
@@ -452,26 +583,29 @@ void AForestTrees::WriteTransforms(int32 Index, double Now)
 {
 	const FTree& Tree = Trees[Index];
 	const double Grow = GrowSeconds > 0.f ? FMath::Clamp((Now - Tree.BirthTime) / GrowSeconds, 0.0, 1.0) : 1.0;
-	double Alive = 1.0;
+	double Decay = 0.0;
 	if (Tree.DeathTime > 0.0)
 	{
-		Alive = WitherSeconds > 0.f ? 1.0 - Ease((Now - Tree.DeathTime) / WitherSeconds) : 0.0;
+		Decay = WitherSeconds > 0.f ? FMath::Clamp((Now - Tree.DeathTime) / WitherSeconds, 0.0, 1.0) : 1.0;
 	}
 
-	FTransform Trunk;
-	FTransform TreeLimbs[LimbsPerTree];
-	Shape(Tree.Cell, Tree.ShownSize, Grow, Alive, Trunk, TreeLimbs);
+	FShape Look;
+	Shape(Tree.Cell, Tree.ShownSize, Grow, Decay, Look);
 
-	// Each piece tells the bark material how thick and how long it currently is (the meshes are 100 cm units).
-	Trunks->UpdateInstanceTransform(Index, Trunk, false, false, true);
-	Trunks->SetCustomDataValue(Index, 6, static_cast<float>(Trunk.GetScale3D().X * 100.0), false);
-	Trunks->SetCustomDataValue(Index, 7, static_cast<float>(Trunk.GetScale3D().Z * 100.0), false);
+	// Each piece tells the bark how far gone it is (float 5) and how thick and long it currently is (6, 7).
+	Trunks->UpdateInstanceTransform(Index, Look.Trunk, false, false, true);
+	Trunks->SetCustomDataValue(Index, 5, Look.TrunkWither, false);
+	Trunks->SetCustomDataValue(Index, 6, static_cast<float>(Look.Trunk.GetScale3D().X * 100.0), false);
+	Trunks->SetCustomDataValue(Index, 7, static_cast<float>(Look.Trunk.GetScale3D().Z * 100.0), false);
 	for (int32 J = 0; J < LimbsPerTree; ++J)
 	{
-		const int32 Limb = Index * LimbsPerTree + J;
-		Limbs->UpdateInstanceTransform(Limb, TreeLimbs[J], false, false, true);
-		Limbs->SetCustomDataValue(Limb, 6, static_cast<float>(TreeLimbs[J].GetScale3D().X * 100.0), false);
-		Limbs->SetCustomDataValue(Limb, 7, static_cast<float>(TreeLimbs[J].GetScale3D().Z * 100.0), false);
+		const int32 Piece = Index * LimbsPerTree + J;
+		Limbs->UpdateInstanceTransform(Piece, Look.Limbs[J], false, false, true);
+		Limbs->SetCustomDataValue(Piece, 5, Look.LimbWither[J], false);
+		Limbs->SetCustomDataValue(Piece, 6, static_cast<float>(Look.Limbs[J].GetScale3D().X * 100.0), false);
+		Limbs->SetCustomDataValue(Piece, 7, static_cast<float>(Look.Limbs[J].GetScale3D().Z * 100.0), false);
+		Needles->UpdateInstanceTransform(Piece, Look.Boughs[J], false, false, true);
+		Needles->SetCustomDataValue(Piece, 0, Look.BoughWither[J], false);
 	}
 }
 
@@ -518,6 +652,7 @@ void AForestTrees::Tick(float DeltaSeconds)
 	{
 		Trunks->MarkRenderStateDirty();
 		Limbs->MarkRenderStateDirty();
+		Needles->MarkRenderStateDirty();
 	}
 
 	// The scenery forest follows the walker and the edge of the space, a few times a second at most.
@@ -544,6 +679,7 @@ void AForestTrees::RebuildBeyond()
 {
 	BeyondTrunks->ClearInstances();
 	BeyondLimbs->ClearInstances();
+	BeyondNeedles->ClearInstances();
 
 	const UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr;
 	if (!Link || !Link->GetSpace().bValid)
@@ -554,8 +690,8 @@ void AForestTrees::RebuildBeyond()
 
 	TArray<FTransform> TrunkTransforms;
 	TArray<FTransform> LimbTransforms;
-	FTransform Trunk;
-	FTransform TreeLimbs[LimbsPerTree];
+	TArray<FTransform> BoughTransforms;
+	FShape Look;
 
 	for (int32 Y = BeyondCentre.Y - BeyondRangeCells; Y <= BeyondCentre.Y + BeyondRangeCells; ++Y)
 	{
@@ -572,13 +708,17 @@ void AForestTrees::RebuildBeyond()
 			{
 				continue;
 			}
-			Shape(Cell, FMath::Lerp(0.35, 1.0, Random.Next()), 1.0, 1.0, Trunk, TreeLimbs);
-			TrunkTransforms.Add(Trunk);
-			for (const FTransform& Limb : TreeLimbs)
+			Shape(Cell, FMath::Lerp(0.35, 1.0, Random.Next()), 1.0, 0.0, Look);
+			TrunkTransforms.Add(Look.Trunk);
+			for (int32 J = 0; J < LimbsPerTree; ++J)
 			{
-				if (!Limb.GetScale3D().IsNearlyZero())
+				if (!Look.Limbs[J].GetScale3D().IsNearlyZero())
 				{
-					LimbTransforms.Add(Limb);
+					LimbTransforms.Add(Look.Limbs[J]);
+				}
+				if (!Look.Boughs[J].GetScale3D().IsNearlyZero())
+				{
+					BoughTransforms.Add(Look.Boughs[J]);
 				}
 			}
 		}
@@ -591,6 +731,10 @@ void AForestTrees::RebuildBeyond()
 	if (LimbTransforms.Num() > 0)
 	{
 		BeyondLimbs->AddInstances(LimbTransforms, false, false);
+	}
+	if (BoughTransforms.Num() > 0)
+	{
+		BeyondNeedles->AddInstances(BoughTransforms, false, false);
 	}
 }
 
@@ -622,6 +766,7 @@ void AForestTrees::HandleSnapshot(const FForestSnapshot& Snapshot)
 	}
 	Trunks->MarkRenderStateDirty();
 	Limbs->MarkRenderStateDirty();
+	Needles->MarkRenderStateDirty();
 	bBeyondDirty = true;
 }
 
