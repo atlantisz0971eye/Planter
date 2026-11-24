@@ -67,11 +67,11 @@ public:
 
 	/** Darkest and brightest exposure the sensor will settle on (EV100). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
-	FVector2D ExposureRange = FVector2D(-0.5, 5.0);
+	FVector2D ExposureRange = FVector2D(0.0, 0.4);
 
-	/** How strongly the lamp's beam shows in thin mist. */
+	/** How strongly the lamp's beam shows in thin mist. Only with volumetric fog (AForestWall::bVolumetricFog). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0))
-	float BeamStrength = 0.35f;
+	float BeamStrength = 0.12f;
 
 	/** Fog density up to which the beam shows at full strength; above it the beam fades in proportion. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera", meta = (ClampMin = 0.01))

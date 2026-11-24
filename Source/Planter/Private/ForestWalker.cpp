@@ -41,21 +41,21 @@ AForestWalker::AForestWalker()
 	Camera->SetFieldOfView(118.f);
 
 	// The lamp is part of the camera unit, just beside the lens, so it shakes with it.
-	// A real falloff now: a trunk at arm's length burns out, and the camera's slow exposure pulls it back.
+	// No inverse-square falloff, and no physical units. Tried twice (2026-11-24): with a real falloff a trunk at
+	// arm's length burns out to a white disc, and the auto exposure then crushes everything else to black.
 	Torch = CreateDefaultSubobject<USpotLightComponent>(TEXT("Torch"));
 	Torch->SetupAttachment(Camera);
 	Torch->SetRelativeLocation(FVector(4.0, 9.0, -5.0));
-	Torch->bUseInverseSquaredFalloff = true;
-	Torch->SetIntensityUnits(ELightUnits::Candelas);
-	Torch->SetIntensity(16.f);
+	Torch->bUseInverseSquaredFalloff = false;
+	Torch->SetLightFalloffExponent(2.5f);
+	Torch->SetIntensity(2.5f);
 	Torch->SetLightColor(FLinearColor(1.f, 0.95f, 0.86f));
-	// A hot centre that falls away gradually: a hard-edged disc looked like a stage spotlight.
-	Torch->SetInnerConeAngle(8.f);
-	Torch->SetOuterConeAngle(40.f);
-	Torch->SetAttenuationRadius(2600.f);
+	Torch->SetInnerConeAngle(14.f);
+	Torch->SetOuterConeAngle(42.f);
+	Torch->SetAttenuationRadius(1900.f);
 	Torch->SetCastShadows(true);
-	// How much the beam shows in the mist is set every frame in UpdateCamera().
-	Torch->SetVolumetricScatteringIntensity(BeamStrength);
+	// Only matters when the edge runs volumetric fog (off by default); then UpdateCamera() sets it every frame.
+	Torch->SetVolumetricScatteringIntensity(0.f);
 
 	LensMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_BodycamLens.M_BodycamLens")));
 
@@ -73,7 +73,7 @@ void AForestWalker::BeginPlay()
 	// A small, cheap sensor behind a wide lens.
 	FPostProcessSettings& Lens = Camera->PostProcessSettings;
 	Lens.bOverride_VignetteIntensity = true;
-	Lens.VignetteIntensity = 0.8f;
+	Lens.VignetteIntensity = 0.45f;
 	Lens.bOverride_SceneFringeIntensity = true;
 	Lens.SceneFringeIntensity = 2.5f;
 	Lens.bOverride_FilmGrainIntensity = true;
@@ -84,7 +84,8 @@ void AForestWalker::BeginPlay()
 	Lens.MotionBlurAmount = 0.3f;
 	Lens.bOverride_MotionBlurMax = true;
 	Lens.MotionBlurMax = 3.f;
-	// Exposure hunts slowly: a lit trunk up close blows out first and is pulled back a moment later.
+	// Exposure may breathe a little, slowly, but stays close to one level: a wide range let one bright patch
+	// of lit bark black out the rest of the frame.
 	Lens.bOverride_AutoExposureMethod = true;
 	Lens.AutoExposureMethod = AEM_Histogram;
 	Lens.bOverride_AutoExposureMinBrightness = true;
@@ -230,8 +231,9 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 			break;
 		}
 	}
+	const bool bBeam = Edge.IsValid() && Edge->bVolumetricFog;
 	const float Density = Edge.IsValid() ? Edge->GetFogDensity() : BeamFullDensity;
-	Torch->SetVolumetricScatteringIntensity(BeamStrength * FMath::Min(1.f, BeamFullDensity / FMath::Max(Density, 0.01f)));
+	Torch->SetVolumetricScatteringIntensity(bBeam ? BeamStrength * FMath::Min(1.f, BeamFullDensity / FMath::Max(Density, 0.01f)) : 0.f);
 }
 
 void AForestWalker::HandlePlayer(const FForestPlayerPose& Pose)

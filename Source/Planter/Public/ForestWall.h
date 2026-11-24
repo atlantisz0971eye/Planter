@@ -67,9 +67,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0, ClampMax = 1))
 	float FogCollapse = 0.5f;
 
-	/** Volumetric fog: the lamp's beam and the shadows of trunks show in the mist. Costs GPU time. */
+	/**
+	 * Volumetric fog: the lamp's beam and the shadows of trunks show in the mist. OFF by default.
+	 * Tried on 2026-11-24 and rejected in play: the beam smears and wobbles behind the camera (the fog volume
+	 * is blended over many frames, and the lamp moves with the camera every frame), and the lamp's light thrown
+	 * back by the fog hides the scene. Needs r.VolumetricFog.* tuning and a steadier lamp before trying again.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
-	bool bVolumetricFog = true;
+	bool bVolumetricFog = false;
 
 	/** How far from the camera the fog is volumetric (beyond it, plain height fog of the same colour). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 1))
