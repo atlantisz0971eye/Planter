@@ -943,6 +943,9 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 		const double NextX = X + Dx * Pace * DeltaSeconds;
 		const double NextY = Y + Dy * Pace * DeltaSeconds;
 		bool bMoved = false;
+		bool bMet = false;
+		const double FromX = X;
+		const double FromY = Y;
 		// Each axis is tried on its own, so you slide along whatever is in the way.
 		if (!FMath::IsNearlyZero(Dx, 1e-6))
 		{
@@ -951,9 +954,10 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 				X = NextX;
 				bMoved = true;
 			}
-			else if (FMath::Abs(Dx) > 0.3)
+			else
 			{
-				bBumped = true;
+				bMet = true;
+				bBumped = bBumped || FMath::Abs(Dx) > 0.3;
 			}
 		}
 		if (!FMath::IsNearlyZero(Dy, 1e-6))
@@ -963,21 +967,36 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 				Y = NextY;
 				bMoved = true;
 			}
-			else if (FMath::Abs(Dy) > 0.3)
+			else
 			{
-				bBumped = true;
+				bMet = true;
+				bBumped = bBumped || FMath::Abs(Dy) > 0.3;
 			}
 		}
 		if (bMoved)
 		{
 			FeelStones();
 		}
-		// Trying to walk, and something stands in every direction pushed.
-		bStuck = !bMoved;
+		// Trying to walk and getting nowhere. In first person nobody is ever stopped dead: there is always a little
+		// slip sideways along the trunk, so "nothing moved" almost never happens (in thirteen recorded walks the
+		// longest was 0.8 s, and the server's pushing and rescuing, which need a second or more, never happened).
+		// So it is judged by ground made against ground meant over the last third of a second: with something in
+		// the way and less than HinderedShare of it made, the walker is being held.
+		const double Keep = FMath::Exp(-DeltaSeconds / 0.35);
+		WantWalk = WantWalk * Keep + Pace * DeltaSeconds;
+		GotWalk = GotWalk * Keep + FMath::Sqrt(FMath::Square(X - FromX) + FMath::Square(Y - FromY));
+		// (Once held, a little more ground is needed to count as free again: no flicker at the threshold.)
+		bHindered = bMet && WantWalk > 0.3 && GotWalk < WantWalk * (bHindered ? HinderedShare + 0.2 : HinderedShare);
+		bStuck = !bMoved || bHindered;
 		// It is the wall, not trees.
 		bAtWall = bStuck && Space.bValid && !Space.Contains(NextX, NextY, WallMargin);
 	}
-
+	else
+	{
+		WantWalk = 0.0;
+		GotWalk = 0.0;
+		bHindered = false;
+	}
 	Trip = FMath::Max(0.0, Trip - DeltaSeconds / FMath::Max(0.1f, TripSeconds));
 	TripRest = FMath::Max(0.0, TripRest - DeltaSeconds);
 

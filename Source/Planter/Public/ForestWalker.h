@@ -322,6 +322,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	FVector2D GetCellPosition() const { return FVector2D(X, Y); }
 
+	/**
+	 * Trying to walk into something and making less than this share of the ground meant counts as being held by it
+	 * (what the pose reports as blocked, or as pushing the wall). Sliding along a trunk at an angle makes more.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0.05, ClampMax = 0.9))
+	float HinderedShare = 0.3f;
+
 	/** Pushing against trees with no way through. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	bool IsBlockedByTrees() const { return bStuck && !bAtWall; }
@@ -436,6 +443,10 @@ private:
 	double Heading = 0.0;
 	bool bStuck = false;
 	bool bAtWall = false;
+	/** Ground meant and ground made lately (cells, fading over a third of a second), and what they say. */
+	double WantWalk = 0.0;
+	double GotWalk = 0.0;
+	bool bHindered = false;
 	bool bHasWorld = false;
 	double SincePose = 0.0;
 
