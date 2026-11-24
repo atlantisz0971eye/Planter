@@ -46,5 +46,6 @@ Desktop.ini
 # Local Claude settings
 .claude/settings.local.json
 
-# Large source models that can be downloaded again (Poly Haven, CC0); what was baked from them is kept in SourceArt/Baked
-SourceArt/PolyHaven/fir_sapling/
+# Source models that can be downloaded again (Poly Haven, CC0; ids are listed in CLAUDE.md).
+# What was baked from them is kept in SourceArt/Baked, what was imported is in Content/Forest.
+SourceArt/PolyHaven/*/

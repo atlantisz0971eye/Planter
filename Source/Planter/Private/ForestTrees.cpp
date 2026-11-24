@@ -257,6 +257,30 @@ AForestTrees::AForestTrees()
 	TreeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestBark.M_ForestBark")));
 	NeedleMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestNeedles.M_ForestNeedles")));
 	BeyondMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
+
+	// What stands around each trunk and makes the cell impassable to the eye: dead branches propped against the
+	// tree, dry bushes, ferns. (Poly Haven models, CC0; each mesh is one plant out of a set.)
+	// Sizes and reaches are chosen so that everything stays within about 0.6 cells of the trunk: any wider and it
+	// pokes into the next cell, where the walker's camera passes straight through it.
+	const auto AddBrush = [this](const TCHAR* Path, float SizeCells, float Stretch, float Lean, float Reach, float Chance)
+	{
+		FForestBrush Entry;
+		Entry.Mesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(Path));
+		Entry.SizeCells = SizeCells;
+		Entry.Stretch = Stretch;
+		Entry.Lean = Lean;
+		Entry.Reach = Reach;
+		Entry.Chance = Chance;
+		Brush.Add(Entry);
+	};
+	AddBrush(TEXT("/Game/Forest/Meshes/Branches/SM_Branches_dry_branches_medium_01_a.SM_Branches_dry_branches_medium_01_a"), 0.8f, 1.f, 66.f, 0.46f, 0.9f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Branches/SM_Branches_dry_branches_medium_01_b.SM_Branches_dry_branches_medium_01_b"), 0.75f, 1.f, 52.f, 0.44f, 0.85f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Branches/SM_Branches_dry_branches_medium_01_c.SM_Branches_dry_branches_medium_01_c"), 0.8f, 1.f, 16.f, 0.4f, 0.8f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Bush/SM_Bush_wild_rooibos_bush_a.SM_Bush_wild_rooibos_bush_a"), 0.75f, 2.0f, 0.f, 0.2f, 0.9f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Bush/SM_Bush_wild_rooibos_bush_b.SM_Bush_wild_rooibos_bush_b"), 0.7f, 2.2f, 0.f, 0.22f, 0.75f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Bush/SM_Bush_wild_rooibos_bush_c.SM_Bush_wild_rooibos_bush_c"), 0.65f, 2.0f, 0.f, 0.25f, 0.65f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Fern/SM_Fern_fern_02_b.SM_Fern_fern_02_b"), 0.6f, 1.3f, 0.f, 0.28f, 0.7f);
+	AddBrush(TEXT("/Game/Forest/Meshes/Fern/SM_Fern_fern_02_c.SM_Fern_fern_02_c"), 0.55f, 1.3f, 0.f, 0.3f, 0.6f);
 }
 
 void AForestTrees::BeginPlay()
@@ -324,6 +348,36 @@ void AForestTrees::BeginPlay()
 	Needles->SetNumCustomDataFloats(NumNeedleFloats);
 	BeyondNeedles->SetNumCustomDataFloats(NumNeedleFloats);
 
+	// One instanced component per undergrowth mesh; tree i owns instance i in each of them.
+	for (const FForestBrush& Entry : Brush)
+	{
+		UStaticMesh* Mesh = Entry.Mesh.IsNull() ? nullptr : Entry.Mesh.LoadSynchronous();
+		if (!Mesh)
+		{
+			UE_LOG(LogForest, Warning, TEXT("Undergrowth mesh %s is missing"), *Entry.Mesh.ToString());
+		}
+		UInstancedStaticMeshComponent* Component = NewObject<UInstancedStaticMeshComponent>(this);
+		SetUpInstances(Component);
+		Component->SetNumCustomDataFloats(1);
+		Component->SetStaticMesh(Mesh);
+		Component->SetupAttachment(Trunks);
+		Component->RegisterComponent();
+		// The fog hides everything long before this.
+		Component->SetCullDistances(0, 2600);
+		for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+		{
+			if (UMaterialInstanceDynamic* Material = Component->CreateDynamicMaterialInstance(Slot))
+			{
+				Material->SetScalarParameterValue(TEXT("Brightness"), BrushBrightness);
+			}
+		}
+		BrushInstances.Add(Component);
+		// The meshes come at any scale and with the pivot anywhere: place them by their bounds.
+		const FBoxSphereBounds Bounds = Mesh ? Mesh->GetBounds() : FBoxSphereBounds(ForceInit);
+		BrushOrigins.Add(Bounds.Origin);
+		BrushExtents.Add(Bounds.BoxExtent);
+	}
+
 	// Fill the pool with hidden trees.
 	TArray<int32> Prefilled;
 	Prefilled.Reserve(PoolSize);
@@ -368,6 +422,10 @@ int32 AForestTrees::Acquire()
 		Limbs->AddInstance(Hidden);
 		Needles->AddInstance(Hidden);
 	}
+	for (UInstancedStaticMeshComponent* Component : BrushInstances)
+	{
+		Component->AddInstance(Hidden);
+	}
 	if (Trees.Num() <= Index)
 	{
 		Trees.SetNum(Index + 1);
@@ -384,6 +442,10 @@ void AForestTrees::Release(int32 Index)
 	{
 		Limbs->UpdateInstanceTransform(Index * LimbsPerTree + J, Hidden, false, false, true);
 		Needles->UpdateInstanceTransform(Index * LimbsPerTree + J, Hidden, false, false, true);
+	}
+	for (UInstancedStaticMeshComponent* Component : BrushInstances)
+	{
+		Component->UpdateInstanceTransform(Index, Hidden, false, false, true);
 	}
 	Free.Add(Index);
 }
@@ -492,6 +554,50 @@ void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double
 	const double TopShare = FMath::Lerp(1.4, 2.1, Random.Next());
 	const double TopYaw = Random.Next() * UE_DOUBLE_TWO_PI;
 	const double Whorl = Random.Next() * UE_DOUBLE_TWO_PI;
+
+	// --- undergrowth. It comes up first and fast, so the cell looks as closed as the server already says it is;
+	// it is the last thing to rot away.
+	{
+		FCellRandom BrushRandom(FIntPoint(Cell.X * 31 + 7, Cell.Y * 17 - 3));
+		const double Risen = Ease(Grow / 0.22) * FMath::Lerp(0.8, 1.0, Size);
+		Out.BrushWither = static_cast<float>(FMath::Clamp((Decay - 0.5) / 0.5, 0.0, 1.0));
+		Out.Brush.SetNum(Brush.Num(), EAllowShrinking::No);
+		for (int32 B = 0; B < Brush.Num(); ++B)
+		{
+			const FForestBrush& Entry = Brush[B];
+			const bool bPresent = BrushRandom.Next() < Entry.Chance;
+			const double Angle = BrushRandom.Next() * UE_DOUBLE_TWO_PI;
+			const double Bigger = FMath::Lerp(0.85, 1.15, BrushRandom.Next());
+			const double Spin = BrushRandom.Next() * UE_DOUBLE_TWO_PI;
+			const FVector Extent = BrushExtents.IsValidIndex(B) ? BrushExtents[B] : FVector::ZeroVector;
+			const double NativeWidth = 2.0 * FMath::Max(Extent.X, Extent.Y);
+			if (!bPresent || Risen <= 0.001 || NativeWidth <= UE_DOUBLE_SMALL_NUMBER)
+			{
+				Out.Brush[B] = Hidden;
+				continue;
+			}
+			const double Scale = Entry.SizeCells * CellSize / NativeWidth * Bigger * Risen;
+			const FVector Scale3(Scale, Scale, Scale * Entry.Stretch);
+			const FVector Ground = Base + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * (Entry.Reach * CellSize);
+			FQuat Rotation;
+			FVector Foot = BrushOrigins[B] - FVector(0.0, 0.0, Extent.Z);
+			if (Entry.Lean > 0.f)
+			{
+				// Propped up: its far edge rests on the ground, the rest leans in toward the trunk.
+				Foot.X -= Extent.X;
+				const double Tip = FMath::DegreesToRadians(Entry.Lean);
+				const FVector Inward(-FMath::Cos(Angle), -FMath::Sin(Angle), 0.0);
+				const FVector Along = Inward * FMath::Cos(Tip) + FVector(0.0, 0.0, FMath::Sin(Tip));
+				const FVector Across(-Inward.Y, Inward.X, 0.0);
+				Rotation = FRotationMatrix::MakeFromXY(Along, Across).ToQuat();
+			}
+			else
+			{
+				Rotation = FQuat(FVector::UpVector, Spin);
+			}
+			Out.Brush[B] = FTransform(Rotation, Ground - Rotation.RotateVector(Foot * Scale3), Scale3);
+		}
+	}
 
 	if (Height < 1.0 || Width < 0.5)
 	{
@@ -607,6 +713,11 @@ void AForestTrees::WriteTransforms(int32 Index, double Now)
 		Needles->UpdateInstanceTransform(Piece, Look.Boughs[J], false, false, true);
 		Needles->SetCustomDataValue(Piece, 0, Look.BoughWither[J], false);
 	}
+	for (int32 B = 0; B < BrushInstances.Num() && B < Look.Brush.Num(); ++B)
+	{
+		BrushInstances[B]->UpdateInstanceTransform(Index, Look.Brush[B], false, false, true);
+		BrushInstances[B]->SetCustomDataValue(Index, 0, Look.BrushWither, false);
+	}
 }
 
 void AForestTrees::Tick(float DeltaSeconds)
@@ -653,6 +764,10 @@ void AForestTrees::Tick(float DeltaSeconds)
 		Trunks->MarkRenderStateDirty();
 		Limbs->MarkRenderStateDirty();
 		Needles->MarkRenderStateDirty();
+		for (UInstancedStaticMeshComponent* Component : BrushInstances)
+		{
+			Component->MarkRenderStateDirty();
+		}
 	}
 
 	// The scenery forest follows the walker and the edge of the space, a few times a second at most.
@@ -767,6 +882,10 @@ void AForestTrees::HandleSnapshot(const FForestSnapshot& Snapshot)
 	Trunks->MarkRenderStateDirty();
 	Limbs->MarkRenderStateDirty();
 	Needles->MarkRenderStateDirty();
+	for (UInstancedStaticMeshComponent* Component : BrushInstances)
+	{
+		Component->MarkRenderStateDirty();
+	}
 	bBeyondDirty = true;
 }
 

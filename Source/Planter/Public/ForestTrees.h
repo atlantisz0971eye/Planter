@@ -14,6 +14,37 @@ class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UStaticMesh;
 
+/** One kind of undergrowth. Every tree may carry one of each. */
+USTRUCT(BlueprintType)
+struct FForestBrush
+{
+	GENERATED_BODY()
+
+	/** Any scale, pivot anywhere: it is placed by its bounds. Its material reads per-instance float 0 (0 alive .. 1 gone) and "Brightness". */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	TSoftObjectPtr<UStaticMesh> Mesh;
+
+	/** How wide it is made, in cells. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float SizeCells = 1.f;
+
+	/** Extra height on top of that. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float Stretch = 1.f;
+
+	/** Degrees it is tipped up from lying flat, leaning in toward the trunk (for piles of branches). 0 = it stands as modelled. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 90))
+	float Lean = 0.f;
+
+	/** How far from the trunk it stands, in cells. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float Reach = 0.4f;
+
+	/** Share of the trees that have it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
+	float Chance = 1.f;
+};
+
 UCLASS()
 class PLANTER_API AForestTrees : public AActor
 {
@@ -87,9 +118,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float AgeEaseSpeed = 0.35f;
 
-	/** Trunk thickness at the root, in cells. (A real trunk is thinner; it stays this wide until each cell also has undergrowth to explain why you cannot pass.) */
+	/** Trunk thickness at the root, in cells. A real trunk does not fill its cell; the undergrowth around it does. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float TrunkWidthCells = 0.95f;
+	float TrunkWidthCells = 0.58f;
+
+	/**
+	 * The undergrowth: what makes a cell look as impassable as the server says it is.
+	 * Change before play begins (one instanced component is made per entry at begin play).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	TArray<FForestBrush> Brush;
+
+	/** How dark the undergrowth is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float BrushBrightness = 0.5f;
 
 	/** Trunk height in cells: newborn and fully grown. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -184,6 +226,9 @@ private:
 		float LimbWither[LimbsPerTree];
 		FTransform Boughs[LimbsPerTree];
 		float BoughWither[LimbsPerTree];
+		/** One per entry of Brush. */
+		TArray<FTransform, TInlineAllocator<12>> Brush;
+		float BrushWither = 0.f;
 	};
 
 	void HandleSnapshot(const FForestSnapshot& Snapshot);
@@ -219,6 +264,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BeyondNeedleMID;
+
+	/** One per entry of Brush, with that mesh's bounds alongside. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> BrushInstances;
+
+	TArray<FVector> BrushOrigins;
+	TArray<FVector> BrushExtents;
 
 	/** Tree i owns trunk instance i, and limb and needle instances i * LimbsPerTree onward. Instances are hidden, never removed. */
 	TArray<FTree> Trees;
