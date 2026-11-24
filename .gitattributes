@@ -1,0 +1,35 @@
+# Text files: normalize line endings
+* text=auto
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.cs text eol=crlf
+*.ini text eol=crlf
+*.uproject text eol=crlf
+*.uplugin text eol=crlf
+*.md text eol=lf
+*.json text eol=lf
+
+# Unreal / art binaries.
+# TODO: Git LFS is not installed yet. After installing it and running `git lfs install`,
+# replace `binary` on these lines with `filter=lfs diff=lfs merge=lfs -text`.
+*.uasset binary
+*.umap binary
+*.fbx binary
+*.blend binary
+*.blend1 binary
+*.obj binary
+*.glb binary
+*.gltf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tga binary
+*.exr binary
+*.hdr binary
+*.psd binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.mp4 binary
+*.ttf binary
+*.otf binary
