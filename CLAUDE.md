@@ -38,6 +38,11 @@
 | `APlanterGameMode` | 默认 Pawn = Walker；BeginPlay 时生成 Trees/Wall/Door（关卡里已有就不生成）、建结算界面、连接服务器 |
 
 - **资产**（都是通过 MCP 建的）：`/Game/Maps/Forest`（默认地图：方向光、指定立方体贴图的天光、浓雾、一个无界后期体积把曝光固定在 EV 0 并关掉动态模糊）；`/Game/Forest/Materials/` 下 `M_ForestTree`（BaseColor 读 PerInstanceCustomData3Vector，索引 1）、`M_ForestSolid`（参数 `Color`、`Glow`，双面）、`M_ForestWall`（不受光、半透明、双面，参数 `Color`、`Opacity`）。
+- **用户定的美术方向（2026-11-24，玩过第一版后）**：碰撞逻辑没问题；**树要把整个视野遮住**，氛围要**恐怖、神秘**。不要再做“矮小的方块 + 明亮开阔”的样子。目前的做法：
+  - 树填满整格（宽 0.86–1 格）、新生就高过视线（1.7–5.5 格，每棵有 ±30% 的高低差），不旋转，相邻的树连成一片；颜色压暗、降饱和（`ColorBrightness` 0.3、`ColorSaturation` 0.5），只留血缘的色相。
+  - 行走者身上有一支手电（`Torch`，SpotLight 挂在相机上，非平方反比衰减：平方反比在贴脸时会过曝成白色）。它是主要光源。
+  - 关卡：雾浓度 0.5、雾色接近黑；方向光 0.12（冷色月光）；天光 0.04；曝光固定 EV 0。墙高 9 格、亮度 0.04。
+  - 这些都是可调属性，用户还没看过这一版；下一步多半是用 Blender 做真正的树（方块近看只是一面平墙）。
 - **服务器地址**：GameMode 的 `ServerUrl`，默认 `ws://127.0.0.1:8791/ws?role=player`。临时改：控制台变量 `forest.Url`（开始 Play 时读取），或命令行 `-ForestUrl=`。看回放用 `ws://127.0.0.1:8792/ws?role=viewer`。
 - **日志**：分类 `LogForest`（`Saved/Logs/Planter.log`）。`diff`/`space`/`door` 是 Verbose，要看的话 `Log LogForest Verbose`。
 - 还没做：AI 句子在世界里浮现（`UForestLink::OnEvent` 已经把 `plant`/`forage`/`rescue` 原样转发）、情绪到氛围、声音、镜头和像素风、真正的树和哥布林模型。

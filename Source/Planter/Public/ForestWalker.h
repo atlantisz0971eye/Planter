@@ -12,6 +12,7 @@
 class AForestTrees;
 class UCameraComponent;
 class UForestLink;
+class USpotLightComponent;
 
 UCLASS()
 class PLANTER_API AForestWalker : public APawn
@@ -70,6 +71,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Forest")
 	TObjectPtr<UCameraComponent> Camera;
+
+	/** The only light that really reaches anything: a weak torch on the body camera. Tune it here or in a Blueprint subclass. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Forest")
+	TObjectPtr<USpotLightComponent> Torch;
 
 private:
 	void HandleSnapshot(const FForestSnapshot& Snapshot);

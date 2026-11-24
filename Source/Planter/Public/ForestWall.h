@@ -37,7 +37,7 @@ public:
 	TSoftObjectPtr<UMaterialInterface> GroundMaterial;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float WallHeightCells = 5.f;
+	float WallHeightCells = 9.f;
 
 	/** How fast the visual wall follows the server's shape (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
@@ -49,7 +49,7 @@ public:
 
 	/** The wall is unlit: this scales how strongly it glows next to the lit forest. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
-	float WallBrightness = 0.12f;
+	float WallBrightness = 0.04f;
 
 	/** Wall colour with room to spare, and close to collapse (same ramp as the 2D client). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")

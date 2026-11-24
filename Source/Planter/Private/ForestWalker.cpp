@@ -1,6 +1,7 @@
 #include "ForestWalker.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -34,6 +35,20 @@ AForestWalker::AForestWalker()
 	Camera->SetRelativeLocation(FVector(0.0, 0.0, EyeHeight));
 	Camera->bUsePawnControlRotation = true;
 	Camera->SetFieldOfView(100.f);
+
+	// Held a little low and to the right of the lens, so trunks throw shadows you can see.
+	Torch = CreateDefaultSubobject<USpotLightComponent>(TEXT("Torch"));
+	Torch->SetupAttachment(Camera);
+	Torch->SetRelativeLocation(FVector(10.0, 18.0, -22.0));
+	// No inverse-square falloff: with it, a trunk at arm's length burns out to white (tried 2026-11-24).
+	Torch->bUseInverseSquaredFalloff = false;
+	Torch->SetLightFalloffExponent(2.5f);
+	Torch->SetIntensity(2.5f);
+	Torch->SetLightColor(FLinearColor(1.f, 0.93f, 0.82f));
+	Torch->SetInnerConeAngle(14.f);
+	Torch->SetOuterConeAngle(42.f);
+	Torch->SetAttenuationRadius(1900.f);
+	Torch->SetCastShadows(true);
 
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationPitch = false;

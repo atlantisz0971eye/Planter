@@ -53,13 +53,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float FullGrownGens = 150.f;
 
-	/** Trunk width in cells: newborn and fully grown. */
+	/**
+	 * Width in cells: newborn and fully grown. A live cell blocks the whole cell from the moment it is born,
+	 * so the tree fills its cell: what stops you is what you see, and a thicket closes the view.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D WidthCells = FVector2D(0.22, 0.6);
+	FVector2D WidthCells = FVector2D(0.86, 1.0);
 
-	/** Height in cells: newborn and fully grown. */
+	/** Height in cells: newborn and fully grown. Even a newborn stands above eye level. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FVector2D HeightCells = FVector2D(0.5, 2.6);
+	FVector2D HeightCells = FVector2D(1.7, 5.5);
+
+	/** Each tree's height varies by up to this fraction, so the treeline is ragged. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
+	float HeightVariation = 0.3f;
+
+	/** How much of the lineage hue survives (0 = grey). The forest is dark; only the hue tells the lineages apart. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1))
+	float ColorSaturation = 0.5f;
+
+	/** Overall darkness of the bark colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0))
+	float ColorBrightness = 0.3f;
 
 protected:
 	UPROPERTY(VisibleAnywhere, Category = "Forest")

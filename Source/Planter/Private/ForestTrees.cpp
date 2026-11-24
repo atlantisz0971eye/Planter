@@ -161,11 +161,11 @@ void AForestTrees::Kill(const FIntPoint& Cell, double Now)
 void AForestTrees::WriteData(int32 Index)
 {
 	const FTree& Tree = Trees[Index];
-	FLinearColor Color = Tree.Lineage;
+	FLinearColor Color = Tree.Lineage.Desaturate(1.f - ColorSaturation) * ColorBrightness;
 	if (Tree.Species != 0 && Forgotten.Contains(Tree.Species))
 	{
 		// A forgotten species fades to grey before its trees die.
-		Color = FMath::Lerp(Color, FLinearColor(0.12f, 0.12f, 0.12f), 0.75f);
+		Color = FMath::Lerp(Color, FLinearColor(0.04f, 0.04f, 0.04f), 0.75f);
 	}
 	const float* Hue = Tree.Species != 0 ? SpeciesHue.Find(Tree.Species) : nullptr;
 	const float Data[NumTreeFloats] = {
@@ -183,11 +183,12 @@ void AForestTrees::WriteTransform(int32 Index, double Now)
 		: (Tree.DeathTime > 0.0 ? 0.0 : 1.0);
 
 	const double Width = Forest::CellSize * FMath::Lerp(WidthCells.X, WidthCells.Y, Size) * FMath::Lerp(0.6, 1.0, Alive);
-	const double Height = Forest::CellSize * FMath::Lerp(HeightCells.X, HeightCells.Y, Size) * Grow * Alive;
+	const double Ragged = 1.0 + (CellNoise(Tree.Cell) - 0.5) * 2.0 * HeightVariation;
+	const double Height = Forest::CellSize * FMath::Lerp(HeightCells.X, HeightCells.Y, Size) * Ragged * Grow * Alive;
 
-	// The engine cube is 100 cm with its pivot in the centre.
+	// The engine cube is 100 cm with its pivot in the centre. Trees stay square to the grid so neighbours close up.
 	const FVector Location = Forest::ToWorld(Tree.Cell.X + 0.5, Tree.Cell.Y + 0.5, Height * 0.5);
-	const FRotator Rotation(0.0, CellNoise(Tree.Cell) * 90.0, 0.0);
+	const FRotator Rotation = FRotator::ZeroRotator;
 	const FVector Scale(Width / 100.0, Width / 100.0, Height / 100.0);
 	Instances->UpdateInstanceTransform(Index, FTransform(Rotation, Location, Scale), false, true, true);
 }
