@@ -10,13 +10,15 @@
 
 | 环节 | 状态 |
 |---|---|
-| 灰模客户端 M1–M4 | ✅ 编译通过；用回放验证过树、墙、门、结算画面（`over: door` 揭示法则）。⚠️ **实时行走还没和真正的服务器联调**：这台机器没装 Node.js，只用假服务器确认过 pose 能发出去；键盘鼠标输入没有实测 |
+| 灰模客户端 M1–M4 | ✅ 编译通过。回放验证过树、墙、门、`over: door` 揭示法则。2026-11-24 和真正的 `node server.js` 实时联调过：player 身份、15 Hz pose、每秒 3 格、被树挡（blocked）、顶墙（wall）、walk/push 种子、墙把人推回、`over: collapsed` 结算、R 键重开都正常。⚠️ 行走是用 `AutoWalk` 调试属性驱动的，**真人用 WASD + 鼠标还没试过**；实时走进门也没试（只在回放里验证过） |
 | Claude ↔ UE 编辑器（Unreal MCP） | ✅ 2026-11-24 在 Claude 会话里实测：`search_subclasses` 查到了 `/Script/Planter.PlanterGameMode` |
 | Claude ↔ Blender（Blender MCP） | ✅ 已配置并实测过 `get_scene_info`。用之前需要用户在 Blender 里点 Connect |
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 装 Node.js（22+）→ 在 `E:\Planter\forest` 跑 `node server.js` → 编辑器里按 Play 实测行走（M3 的验收：网页观看视图同步、顶树会种出“推”的种子、站着不动空间收缩），两种结局各走一遍；M4 还差“打包一次 Windows 版本”。之后是 M5（bodycam 镜头和像素风）。
+**下一步：** 让用户亲手玩一局（WASD + 鼠标的手感、灵敏度、能不能走进门）；M4 还差“打包一次 Windows 版本”。之后是 M5（bodycam 镜头和像素风）。
+
+**自动联调的办法**：`node server.js` 跑起来 → `StartPIE` → 对 PIE 里的行走者 `/Game/Maps/UEDPIE_0_Forest.Forest:PersistentLevel.ForestWalker_0` 用 `set_properties` 设 `autoWalk`（`{x: 前后, y: 左右}`）和 `autoTurn`（度/秒），相当于按住按键 → 读 `forest/recordings/` 里最新的 `.jsonl`（服务器把每个 pose 记成 `player` 行，带 `blocked`/`wall` 和 `ms`）来核对。单次按键可以用 `SlateInspectorToolset.PressKey`（例如 `R`）。编辑器在后台只有 3 fps，测之前把 `/Script/UnrealEd.Default__EditorPerformanceSettings` 的 `bThrottleCPUWhenNotForeground` 临时设成 false，测完改回去。
 
 ## 游戏：设计来源和 UE 端结构
 
@@ -68,7 +70,7 @@
 | 项目 | 状态 / 位置 |
 |---|---|
 | 项目 | `E:\Planter\Planter\Planter.uproject`，**C++ 项目**，模块名 `Planter`（`Source/Planter/`）。类和资产见“游戏：设计来源和 UE 端结构” |
-| 心智服务器 | `E:\Planter\forest\`（**不在这个 git 仓库里**，`E:\Planter` 本身不是仓库）。需要 Node.js 22+，**2026-11-24 时这台机器还没装 Node**（也没有 Python）|
+| 心智服务器 | `E:\Planter\forest\`（**不在这个 git 仓库里**，`E:\Planter` 本身不是仓库）。Node.js 26.13.1 已于 2026-11-24 用 winget 装好（`C:\Program Files\nodejs\node.exe`；旧的终端/会话里 PATH 可能还没刷新，用完整路径）。这台机器没有 Python。服务器的 `.env` 里有 DeepSeek 密钥，有人行走时会真的调用 DeepSeek |
 | 引擎 | UE 5.8，Launcher 安装版，`E:\Unreal_Engine\UE_5.8` |
 | C++ 工具链 | Visual Studio Community 2026（18.12.1），工作负载：Game development with C++、Desktop development with C++、.NET desktop development；Windows SDK 10.0.22621；Clang 22.1.3 |
 | Blender | Blender 5.3，MCP 插件 `blender_mcp.py` 已安装 |

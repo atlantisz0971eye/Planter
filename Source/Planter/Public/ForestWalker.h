@@ -41,6 +41,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float PoseInterval = 0.066f;
 
+	/**
+	 * Testing aid: walks as if keys were held (X forward, Y right, each -1..1). Leave at zero for normal play.
+	 * Lets an automated session (e.g. the Unreal MCP) drive the walker by setting a property on the live pawn.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	FVector2D AutoWalk = FVector2D::ZeroVector;
+
+	/** Testing aid: turns at this many degrees per second. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	float AutoTurn = 0.f;
+
 	/** Position in server cells. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	FVector2D GetCellPosition() const { return FVector2D(X, Y); }

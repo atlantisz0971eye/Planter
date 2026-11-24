@@ -145,7 +145,7 @@ void AForestWalker::Look(APlayerController* Player, float DeltaSeconds)
 	float MouseY = 0.f;
 	Player->GetInputMouseDelta(MouseX, MouseY);
 
-	float Turn = MouseX * MouseSensitivity;
+	float Turn = MouseX * MouseSensitivity + AutoTurn * DeltaSeconds;
 	if (Player->IsInputKeyDown(EKeys::Right))
 	{
 		Turn += KeyTurnSpeed * DeltaSeconds;
@@ -203,8 +203,8 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 	const double Yaw = Player ? FMath::DegreesToRadians(Player->GetControlRotation().Yaw) : Heading;
 	Heading = Yaw;
 
-	double Forward = 0.0;
-	double Right = 0.0;
+	double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0);
+	double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0);
 	if (Player)
 	{
 		Forward += (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::Up)) ? 1.0 : 0.0;
