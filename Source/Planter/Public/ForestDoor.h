@@ -1,8 +1,9 @@
 // The door, and the one who keeps it.
 // A small figure in a yellow robe and a pale mask stands on the ground and holds a rope; on the other end of the
 // rope a door floats, torn out of some wall, and through it is another sky (Carcosa's: twin suns, black stars).
-// It belongs to the law, not the forest, so the fog of this place does not cover that sky: far off it is a small
-// upright patch of sick yellow light among the trunks, and that is how the door is found.
+// The opening is a hole, not a picture: what shows in it depends only on which way one is looking, so the frame
+// can swing and the world beyond it stays where it is, and coming nearer shows more of it round the edges.
+// The fog covers it like everything else. It is found by feel: the walker's picture bends toward it.
 //
 // The server decides everything: where it is (x, y is the ground under the opening), how far it has appeared (m),
 // and when it jumps. This actor only shows it:
@@ -45,6 +46,24 @@ public:
 	/** Whether the pair is on screen this frame (false between glimpses). */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	bool IsSeen() const { return bSeen; }
+
+	/**
+	 * How hard the door pulls at the picture, 0..1, from how far it has appeared (not from how near it is: the
+	 * walker's camera adds that). It pulls whether or not it is being glimpsed: it is felt before it is seen.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetPull() const;
+
+	/** The middle of the opening, in the world: what the picture bends toward. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	FVector GetHeart() const;
+
+	/** The copy left behind for a moment where the door jumped from. */
+	bool IsGhost() const { return bGhost; }
+
+	/** The pull is at its full strength from this m up (the server lets the door be entered at 0.5). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Appearing", meta = (ClampMin = 0.01, ClampMax = 1))
+	float PullFullAt = 0.5f;
 
 	// ---------- meshes (centimetres, pivot on the ground, facing +X) ----------
 
@@ -112,12 +131,22 @@ public:
 	float WoodBrightness = 0.28f;
 
 	/**
-	 * How bright the other sky is. This is the signal: it is not fogged, so it is what shows through the mist
-	 * from far away. (Fog colour is about 0.04; the picture's own values run 0..1.) At 1.4 it burned out to a
-	 * blank yellow sheet; at 0.5 the towers, the lake and the black stars can be read.
+	 * How bright the other sky is. It is in the fog like everything else: an earlier version was left unfogged
+	 * as a signal, and it became a beacon the walker simply ran to (the user's verdict, 2026-11-24). The door is
+	 * now found by the bending of the picture (AForestWalker's warp), not by seeing it.
+	 * (Fog colour is about 0.04; at 1.4 the sky burned out to a blank yellow sheet.)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look", meta = (ClampMin = 0))
-	float SkyBrightness = 0.5f;
+	float SkyBrightness = 0.6f;
+
+	/**
+	 * The other sky gives no light at all to anyone further than Y cells away, and all of it from X cells in.
+	 * The fog alone was not enough: a lit opening still showed as a pale slab from 18 cells, and anything that can
+	 * be seen from that far is simply walked to. The pull is felt from further out than the light is seen
+	 * (AForestWalker::WarpFarCells), so the door is felt first and seen only once one is nearly on it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")
+	FVector2D GlowCells = FVector2D(4.0, 9.0);
 
 	/** The sky's light falling on the keeper, the ground and the nearest trunks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look")

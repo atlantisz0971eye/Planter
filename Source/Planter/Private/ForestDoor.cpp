@@ -239,6 +239,17 @@ void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 	}
 }
 
+float AForestDoor::GetPull() const
+{
+	return bGhost || Manifest <= 0.0 ? 0.f : static_cast<float>(Smooth(Manifest / PullFullAt));
+}
+
+FVector AForestDoor::GetHeart() const
+{
+	// The sill is 14 cm above the mesh's pivot and the opening is 208 cm tall.
+	return Hang->GetComponentTransform().TransformPosition(FVector(0.0, 0.0, 118.0));
+}
+
 void AForestDoor::Arrive()
 {
 	// It is already there, and the door has not caught up with having moved.
@@ -395,6 +406,16 @@ void AForestDoor::Tick(float DeltaSeconds)
 		bSeen = bNow;
 		SetActorHiddenInGame(!bSeen);
 	}
+	// Dark to anyone far off (see GlowCells).
+	double Glow = 1.0;
+	if (const APlayerController* Player = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		const double Cells = FVector::Dist2D(ViewLocation, GetActorLocation()) / Forest::CellSize;
+		Glow = 1.0 - Smooth((Cells - GlowCells.X) / FMath::Max(0.1, GlowCells.Y - GlowCells.X));
+	}
 	// Dimmer while it is still only arriving; full once the server would let it be walked through and beyond.
-	Shine(FMath::Lerp(0.55, 1.0, Smooth((Manifest - SteadyAt) / FMath::Max(0.01, 1.0 - SteadyAt))), Now);
+	Shine(Glow * FMath::Lerp(0.55, 1.0, Smooth((Manifest - SteadyAt) / FMath::Max(0.01, 1.0 - SteadyAt))), Now);
 }

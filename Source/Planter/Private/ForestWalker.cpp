@@ -5,6 +5,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "ForestDoor.h"
 #include "ForestLink.h"
 #include "ForestTrees.h"
 #include "ForestWall.h"
@@ -58,6 +59,7 @@ AForestWalker::AForestWalker()
 	Torch->SetVolumetricScatteringIntensity(0.f);
 
 	LensMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_BodycamLens.M_BodycamLens")));
+	WarpMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_DoorWarp.M_DoorWarp")));
 
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationPitch = false;
@@ -101,6 +103,18 @@ void AForestWalker::BeginPlay()
 	Lens.ColorSaturation = FVector4(0.84, 0.87, 0.9, 1.0);
 	Lens.bOverride_ColorContrast = true;
 	Lens.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+
+	// The door's pull bends the picture before the lens does, so the lens bends the bending too.
+	if (UMaterialInterface* Material = WarpMaterial.IsNull() ? nullptr : WarpMaterial.LoadSynchronous())
+	{
+		WarpMID = UMaterialInstanceDynamic::Create(Material, this);
+		WarpMID->SetScalarParameterValue(TEXT("Strength"), 0.f);
+		Lens.WeightedBlendables.Array.Add(FWeightedBlendable(1.f, WarpMID));
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Warp material %s is missing: the door will not be felt"), *WarpMaterial.ToString());
+	}
 
 	if (UMaterialInterface* Material = LensMaterial.IsNull() ? nullptr : LensMaterial.LoadSynchronous())
 	{
@@ -234,8 +248,72 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 	const bool bBeam = Edge.IsValid() && Edge->bVolumetricFog;
 	const float Density = Edge.IsValid() ? Edge->GetFogDensity() : BeamFullDensity;
 	Torch->SetVolumetricScatteringIntensity(bBeam ? BeamStrength * FMath::Min(1.f, BeamFullDensity / FMath::Max(Density, 0.01f)) : 0.f);
+
+	UpdateWarp(DeltaSeconds);
 }
 
+void AForestWalker::UpdateWarp(float DeltaSeconds)
+{
+	if (!WarpMID)
+	{
+		return;
+	}
+	if (!Door.IsValid())
+	{
+		for (TActorIterator<AForestDoor> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsGhost())
+			{
+				Door = *It;
+				break;
+			}
+		}
+	}
+
+	double Wanted = 0.0;
+	const double Pull = Door.IsValid() ? Door->GetPull() : 0.0;
+	if (Pull > 0.0)
+	{
+		const FVector Heart = Door->GetHeart();
+		const FVector Eye = Camera->GetComponentLocation();
+		// The way to it, as the camera sees it: X ahead, Y to the right, Z up.
+		const FVector Local = Camera->GetComponentRotation().UnrotateVector(Heart - Eye);
+
+		const double Cells = FVector::Dist2D(Heart, Eye) / Forest::CellSize;
+		const double Near = 1.0 - FMath::Clamp((Cells - WarpNearCells) / FMath::Max(0.1f, WarpFarCells - WarpNearCells), 0.0, 1.0);
+		Wanted = FMath::Pow(Near, static_cast<double>(WarpCurve)) * Pull * WarpStrength;
+
+		double Aspect = 16.0 / 9.0;
+		if (const APlayerController* Player = Cast<APlayerController>(GetController()))
+		{
+			int32 Width = 0;
+			int32 Height = 0;
+			Player->GetViewportSize(Width, Height);
+			if (Width > 0 && Height > 0)
+			{
+				Aspect = static_cast<double>(Width) / Height;
+			}
+		}
+
+		// Where it stands in the picture. Out of view, it sits just past the edge on its side, so half of the
+		// bending shows there and turning that way brings it in.
+		const double HalfWidth = FMath::Tan(FMath::DegreesToRadians(Camera->FieldOfView * 0.5));
+		const double Outside = 0.06;
+		FVector2D Spot(Local.Y >= 0.0 ? 2.0 : -1.0, 0.5);
+		if (Local.X > 1.0)
+		{
+			Spot.X = 0.5 + (Local.Y / Local.X) / (2.0 * HalfWidth);
+			Spot.Y = 0.5 - (Local.Z / Local.X) / (2.0 * HalfWidth) * Aspect;
+		}
+		Spot.X = FMath::Clamp(Spot.X, -Outside, 1.0 + Outside);
+		Spot.Y = FMath::Clamp(Spot.Y, 0.12, 0.88);
+		WarpMID->SetVectorParameterValue(TEXT("Center"), FLinearColor(static_cast<float>(Spot.X), static_cast<float>(Spot.Y), 0.f, 0.f));
+		WarpMID->SetScalarParameterValue(TEXT("Aspect"), static_cast<float>(Aspect));
+	}
+
+	Warp = FMath::FInterpTo(Warp, Wanted, static_cast<double>(DeltaSeconds), static_cast<double>(WarpEaseSpeed));
+	WarpMID->SetScalarParameterValue(TEXT("Strength"), static_cast<float>(Warp));
+}
 void AForestWalker::HandlePlayer(const FForestPlayerPose& Pose)
 {
 	FollowTarget = Pose;

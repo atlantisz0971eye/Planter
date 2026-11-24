@@ -9,6 +9,7 @@
 #include "ForestTypes.h"
 #include "ForestWalker.generated.h"
 
+class AForestDoor;
 class AForestTrees;
 class AForestWall;
 class UCameraComponent;
@@ -81,6 +82,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
 	TSoftObjectPtr<UMaterialInterface> LensMaterial;
 
+	// ---------- the pull of the door ----------
+	// The door is not found by seeing it from afar (it is in the fog like everything else). It is felt: the picture
+	// bends toward where it stands, like light round a black hole, more the nearer it is. Far away there is nothing.
+	// When it is out of view the bending comes in from that edge of the picture, so turning toward it finds it.
+
+	/**
+	 * Post-process material. Parameters: "Center" (vector; X, Y = where the door is in the picture, 0..1, may lie
+	 * a little outside it), "Strength" (scalar 0..1), "Aspect" (scalar, width / height).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door")
+	TSoftObjectPtr<UMaterialInterface> WarpMaterial;
+
+	/** Scales the whole effect (0 = off). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door", meta = (ClampMin = 0, ClampMax = 2))
+	float WarpStrength = 1.f;
+
+	/** Further than this many cells, nothing is felt at all. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door", meta = (ClampMin = 1))
+	float WarpFarCells = 14.f;
+
+	/** At this many cells and nearer, it is at its full strength. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door", meta = (ClampMin = 0))
+	float WarpNearCells = 1.2f;
+
+	/** Above 1, it stays faint for most of the way in and climbs steeply over the last few cells. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door", meta = (ClampMin = 0.2))
+	float WarpCurve = 1.7f;
+
+	/** How fast the strength follows (higher = snappier). The place it bends toward is never smoothed: a jump is a jump. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Door", meta = (ClampMin = 0.1))
+	float WarpEaseSpeed = 3.f;
+
+	/** The bending being applied right now, 0..1. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetWarp() const { return static_cast<float>(Warp); }
+
 	/**
 	 * Turn speed for the mouse. The engine already scales raw mouse counts by 0.07 (AxisConfig in DefaultInput.ini),
 	 * so 0.7 here is about 0.05 degrees per count: a full turn in ~11 cm at 1600 DPI.
@@ -141,9 +178,16 @@ private:
 	AForestTrees* FindTrees();
 	void SyncActor();
 	void UpdateCamera(float DeltaSeconds);
+	void UpdateWarp(float DeltaSeconds);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> LensMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WarpMID;
+
+	TWeakObjectPtr<AForestDoor> Door;
+	double Warp = 0.0;
 
 	/** Where the camera actually points (degrees), chasing the aim on a spring. */
 	double CameraYaw = 0.0;
