@@ -1,0 +1,88 @@
+// The person walking. First-person camera, movement and collision ported line by line from the 2D client
+// (forest/web/client.js: blocked() and move()), and the 15 Hz pose the server lives on.
+// No physics: the position is corrected with the server's own rules, so both sides always agree.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Pawn.h"
+#include "ForestTypes.h"
+#include "ForestWalker.generated.h"
+
+class AForestTrees;
+class UCameraComponent;
+class UForestLink;
+
+UCLASS()
+class PLANTER_API AForestWalker : public APawn
+{
+	GENERATED_BODY()
+
+public:
+	AForestWalker();
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Eye height in centimetres. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float EyeHeight = 160.f;
+
+	/** Degrees of turn per unit of mouse movement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float MouseSensitivity = 0.12f;
+
+	/** Degrees per second when turning with the arrow keys. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float KeyTurnSpeed = 110.f;
+
+	/** Seconds between poses. The server expects 10-20 Hz, also while standing still. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
+	float PoseInterval = 0.066f;
+
+	/** Position in server cells. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	FVector2D GetCellPosition() const { return FVector2D(X, Y); }
+
+	/** Pushing against trees with no way through. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	bool IsBlockedByTrees() const { return bStuck && !bAtWall; }
+
+	/** Pushing against the wall of the space. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	bool IsAtWall() const { return bAtWall; }
+
+protected:
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Forest")
+	TObjectPtr<UCameraComponent> Camera;
+
+private:
+	void HandleSnapshot(const FForestSnapshot& Snapshot);
+	void HandlePlayer(const FForestPlayerPose& Pose);
+
+	void Look(APlayerController* Player, float DeltaSeconds);
+	void Walk(APlayerController* Player, UForestLink& Link, double DeltaSeconds);
+	void Follow(double DeltaSeconds);
+	bool IsBlocked(const UForestLink& Link, double AtX, double AtY) const;
+	AForestTrees* FindTrees();
+	void SyncActor();
+
+	TWeakObjectPtr<AForestTrees> Trees;
+
+	/** Position in cells, heading in radians: exactly what goes into the pose. */
+	double X = 0.5;
+	double Y = 0.5;
+	double Heading = 0.0;
+	bool bStuck = false;
+	bool bAtWall = false;
+	bool bHasWorld = false;
+	double SincePose = 0.0;
+
+	/** As a viewer (or in a replay) we follow the walker the server reports. */
+	bool bHasTarget = false;
+	FForestPlayerPose FollowTarget;
+};

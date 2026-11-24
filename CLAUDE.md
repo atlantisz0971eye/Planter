@@ -6,20 +6,43 @@
 
 ## 当前进度（新会话先看这里）
 
-工具链已全部搭好并验证通过，**游戏本身还没开始做**。
+工具链已全部搭好。**第一版灰模客户端（UE5_BRIDGE 的 M1–M4）已写完**，见下面“游戏：设计来源和 UE 端结构”。
 
 | 环节 | 状态 |
 |---|---|
+| 灰模客户端 M1–M4 | ✅ 编译通过；用回放验证过树、墙、门、结算画面（`over: door` 揭示法则）。⚠️ **实时行走还没和真正的服务器联调**：这台机器没装 Node.js，只用假服务器确认过 pose 能发出去；键盘鼠标输入没有实测 |
 | Claude ↔ UE 编辑器（Unreal MCP） | ✅ 2026-11-24 在 Claude 会话里实测：`search_subclasses` 查到了 `/Script/Planter.PlanterGameMode` |
 | Claude ↔ Blender（Blender MCP） | ✅ 已配置并实测过 `get_scene_info`。用之前需要用户在 Blender 里点 Connect |
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 和用户确定 Planter 的游戏设计（核心玩法、视角、规模），然后规划 C++ 类结构，从 GameMode、角色或 Pawn 这些基础类开始写。确定后把设计要点补到本文件里。
+**下一步：** 装 Node.js（22+）→ 在 `E:\Planter\forest` 跑 `node server.js` → 编辑器里按 Play 实测行走（M3 的验收：网页观看视图同步、顶树会种出“推”的种子、站着不动空间收缩），两种结局各走一遍；M4 还差“打包一次 Windows 版本”。之后是 M5（bodycam 镜头和像素风）。
+
+## 游戏：设计来源和 UE 端结构
+
+- **设计文档在仓库外**：`E:\Planter\forest\UE5_BRIDGE.md`（分工、坐标、美术、里程碑）、`E:\Planter\forest\PROTOCOL.md`（消息协议）、`E:\Planter\forest\web\client.js`（2D 参考实现，移植时逐段对照）。动手前先读。
+- **原则**：心智服务器（`forest/server.js`）是唯一的真相。UE 只渲染、发玩家位置、（以后）出声音。**不在 UE 里实现或修改玩法规则**；标着“待体验”的地方先问用户。
+- **坐标**：1 格 = 150 cm（`Forest::CellSize`），`UE.X = x * 150`、`UE.Y = y * 150`，不翻转；`h`（弧度）= Yaw。行走速度每秒 3 格。
+
+| 类（`Source/Planter/`） | 职责 |
+|---|---|
+| `ForestTypes.h` | 协议数据结构；`FForestSpace::WallAt/Contains`（墙的碰撞数学，和 2D 版一致） |
+| `UForestLink`（GameInstanceSubsystem） | WebSocket 连接、3 秒重连、JSON 解析、按 `t` 分发成委托；`SendPose` / `SendReset` |
+| `AForestTrees` | 细胞表 + ISM 实例池（512 起，不删实例只隐藏）；每实例 6 个自定义数据；生长/枯萎动画目前在 C++ 里改实例变换 |
+| `AForestWall` | 程序化网格：墙一圈 + 墙内地面（墙外没有地面）；向服务器形状缓动；颜色随离塌缩的距离变红 |
+| `AForestDoor` | 灰模门：门框 + 黑球；`m` 控制大小和发光；`jumpFrom` 时在旧位置留一个塌缩的残影 |
+| `AForestWalker`（APawn，不是 ACharacter） | 第一人称相机；逐行移植 `blocked()`/`move()`，不用物理碰撞；15 Hz 发 pose；viewer/回放时跟随 `player` 消息。输入是直接轮询按键（WASD/方向键上下走，鼠标/方向键左右转，结束后 R 重开），没用 Enhanced Input 资产 |
+| `UForestEndScreen`（UUserWidget，纯 C++ 搭的） | 左上角连接状态；结算卡片，`door` 时揭示法则（文案移植自 `client.js`） |
+| `APlanterGameMode` | 默认 Pawn = Walker；BeginPlay 时生成 Trees/Wall/Door（关卡里已有就不生成）、建结算界面、连接服务器 |
+
+- **资产**（都是通过 MCP 建的）：`/Game/Maps/Forest`（默认地图：方向光、指定立方体贴图的天光、浓雾、一个无界后期体积把曝光固定在 EV 0 并关掉动态模糊）；`/Game/Forest/Materials/` 下 `M_ForestTree`（BaseColor 读 PerInstanceCustomData3Vector，索引 1）、`M_ForestSolid`（参数 `Color`、`Glow`，双面）、`M_ForestWall`（不受光、半透明、双面，参数 `Color`、`Opacity`）。
+- **服务器地址**：GameMode 的 `ServerUrl`，默认 `ws://127.0.0.1:8791/ws?role=player`。临时改：控制台变量 `forest.Url`（开始 Play 时读取），或命令行 `-ForestUrl=`。看回放用 `ws://127.0.0.1:8792/ws?role=viewer`。
+- **日志**：分类 `LogForest`（`Saved/Logs/Planter.log`）。`diff`/`space`/`door` 是 Verbose，要看的话 `Log LogForest Verbose`。
+- 还没做：AI 句子在世界里浮现（`UForestLink::OnEvent` 已经把 `plant`/`forage`/`rescue` 原样转发）、情绪到氛围、声音、镜头和像素风、真正的树和哥布林模型。
 
 ### 新会话快速上手
 
-1. **确认用户已开好**：UE 编辑器打开了 Planter，并在控制台运行过 `ModelContextProtocol.StartServer`（自动启动目前不生效）；要用 Blender 的话，Blender 里已经点了 Connect。
+1. **确认用户已开好**：UE 编辑器打开了 Planter 且 MCP 在监听 8000 端口（自动启动不可靠，见下文）；要用 Blender 的话，Blender 里已经点了 Connect。
 2. **加载 MCP 工具**：它们是延迟加载的，先用 ToolSearch 加载：
    - Unreal：`select:mcp__unreal-mcp__list_toolsets,mcp__unreal-mcp__describe_toolset,mcp__unreal-mcp__call_tool`
    - Blender：`select:mcp__blender__get_addon_status,mcp__blender__get_scene_info,mcp__blender__execute_blender_code,mcp__blender__look`
@@ -44,7 +67,8 @@
 
 | 项目 | 状态 / 位置 |
 |---|---|
-| 项目 | `E:\Planter\Planter\Planter.uproject`，**C++ 项目**，模块名 `Planter`（`Source/Planter/`）。已有类：`APlanterGameMode`（继承 `AGameModeBase`）。`Content/` 为空 |
+| 项目 | `E:\Planter\Planter\Planter.uproject`，**C++ 项目**，模块名 `Planter`（`Source/Planter/`）。类和资产见“游戏：设计来源和 UE 端结构” |
+| 心智服务器 | `E:\Planter\forest\`（**不在这个 git 仓库里**，`E:\Planter` 本身不是仓库）。需要 Node.js 22+，**2026-11-24 时这台机器还没装 Node**（也没有 Python）|
 | 引擎 | UE 5.8，Launcher 安装版，`E:\Unreal_Engine\UE_5.8` |
 | C++ 工具链 | Visual Studio Community 2026（18.12.1），工作负载：Game development with C++、Desktop development with C++、.NET desktop development；Windows SDK 10.0.22621；Clang 22.1.3 |
 | Blender | Blender 5.3，MCP 插件 `blender_mcp.py` 已安装 |
@@ -73,6 +97,27 @@ ModelContextProtocol.StartServer
 ```
 
 连不上时先检查端口（`Get-NetTCPConnection -LocalPort 8000 -State Listen`），再看 `Saved/Logs/Planter.log` 里的 `LogModelContextProtocol`。
+
+### Claude 自己关、开编辑器（完整编译时用，2026-11-24 实测可行）
+
+```powershell
+# 关：正常关闭（有未保存内容时会弹保存框而不退出，所以先用 MCP 的 save_assets 保存）
+Get-Process UnrealEditor | ForEach-Object { [void]$_.CloseMainWindow() }
+# 开：带上启动 MCP 服务器的命令，然后等 8000 端口
+Start-Process "E:\Unreal_Engine\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList '"E:\Planter\Planter\Planter.uproject"','-ExecCmds="ModelContextProtocol.StartServer"'
+```
+
+编辑器重启后 MCP 会话失效，要用 ToolSearch 重新 `select:` 一次那 3 个元工具。
+
+### MCP 使用心得（2026-11-24）
+
+- **批量操作用 `ProgrammaticToolset.execute_tool_script`**：一段 Python（只能 import json/re/math/time 等）里用 `execute_tool("完整工具名", json字符串)` 连续调用，省很多来回。第一次用之前先调 `get_execution_environment`。
+- **属性名是小驼峰**（`fogDensity`、`bUnbound`、`serverUrl`），先 `ObjectTools.list_properties` 查，不要猜。`set_properties` 的 `values` 是 JSON **字符串**；结构体可以只给部分字段。颜色是 0–1 的 `{r,g,b,a}`。组件路径形如 `...PersistentLevel.DirectionalLight_0.LightComponent0`。
+- **没有“新建关卡”的工具**：`AssetTools.duplicate` 复制 `/Engine/Maps/Templates/Template_Default`，`save_assets` 之后才能 `load_level`。
+- **没有执行控制台命令的工具**（只有 `SearchCVars`）。要临时改 C++ 默认值可以对 CDO 设属性，例如 `/Script/Planter.Default__PlanterGameMode` 的 `serverUrl`（不保存，重启编辑器就还原）。
+- **截图**：`EditorAppToolset.CaptureEditorImage`（PIE 时能看到游戏画面）返回的 base64 太大，会被存到会话的 `tool-results` 文件里；用 PowerShell 取出 `"data"` 字段、`[Convert]::FromBase64String` 写成 PNG 再用 Read 看。`CaptureViewport` 必须给 `captureTransform`。
+- **PIE**：`StartPIE`（`warmupSeconds` 是等待时间）/ `StopPIE`。编辑器在后台时帧率被限到约 3 fps，这时 pose 也只有 3 Hz，属正常。
+- 给 ISM 用的材质要勾 `bUsedWithInstancedStaticMeshes`（`M_ForestTree` 已勾）。
 
 ## Blender MCP
 
@@ -117,6 +162,11 @@ UBT 输出里的 “Failed to start git process” 是因为 git 不在 PATH 上
 - 全局 git 身份已配置：`user.name = Atlantisz0971`，`user.email` 为用户提供的邮箱。
 
 ## 搭建时踩过的坑
+
+- **`APawn` 的子类里局部变量别叫 `Controller`**：会遮蔽成员，UE 把 C4458 当错误。
+- 源码里可以直接写中文字符串（`TEXT("中文")`）：文件存成 UTF-8，UBT 默认带 `/utf-8`。
+- `IWebSocket` 的事件是 `DECLARE_EVENT`，外部不能 `Clear()`；用序号让旧连接的回调失效（见 `UForestLink::Open`）。`forest/ws.js` 不回 `Sec-WebSocket-Protocol`，UE 请求的 `"ws"` 子协议不被回应也能连上（用 .NET HttpListener 的假服务器实测，同样不回子协议）。
+- 没有 Node 时的临时验证办法：PowerShell 的 `System.Net.HttpListener` 支持 WebSocket，可以写一个按 `ms` 逐行发送 `recordings/*.jsonl` 的回放服务器（前缀用 `http://localhost:端口/`，不需要管理员；`AcceptWebSocketAsync([NullString]::Value)`）。装了 Node 后直接用 `node server.js --replay` 就行。
 
 - **UE 插件勾选后必须重启编辑器**才会加载，在此之前 Editor Preferences 里找不到对应的设置页。
 - 启用 `AllToolsets` 会连带启用 `GameFeatures`，编辑器会提示把 `GameFeatureData` 加进 `PrimaryAssetTypesToScan`。选 Add，它只在 `Config/DefaultGame.ini` 里加一行。
