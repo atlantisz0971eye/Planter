@@ -548,7 +548,9 @@ void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double
 	const double LeanAngle = FMath::DegreesToRadians(Random.Next() * 3.0);
 	const FVector Up(FMath::Cos(LeanYaw) * FMath::Sin(LeanAngle), FMath::Sin(LeanYaw) * FMath::Sin(LeanAngle), FMath::Cos(LeanAngle));
 	const FQuat UpRotation = FRotationMatrix::MakeFromZ(Up).ToQuat();
-	const FVector Base = Forest::ToWorld(Cell.X + 0.5, Cell.Y + 0.5);
+	// It stands on the ground, which is not level: rooted a hand's depth in, so no edge of it shows on a slope.
+	const FVector Flat = Forest::ToWorld(Cell.X + 0.5, Cell.Y + 0.5);
+	const FVector Base = Flat + FVector(0.0, 0.0, Forest::GroundHeight(Cell.X + 0.5, Cell.Y + 0.5) - 9.0);
 
 	const double TipShare = FMath::Lerp(0.8, 1.5, Random.Next());
 	const double TopShare = FMath::Lerp(1.4, 2.1, Random.Next());
@@ -578,7 +580,8 @@ void AForestTrees::Shape(const FIntPoint& Cell, double Size, double Grow, double
 			}
 			const double Scale = Entry.SizeCells * CellSize / NativeWidth * Bigger * Risen;
 			const FVector Scale3(Scale, Scale, Scale * Entry.Stretch);
-			const FVector Ground = Base + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * (Entry.Reach * CellSize);
+			FVector Ground = Flat + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * (Entry.Reach * CellSize);
+			Ground.Z = Forest::GroundHeightAt(Ground) - 3.0;
 			FQuat Rotation;
 			FVector Foot = BrushOrigins[B] - FVector(0.0, 0.0, Extent.Z);
 			if (Entry.Lean > 0.f)

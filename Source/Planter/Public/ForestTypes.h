@@ -20,6 +20,41 @@ namespace Forest
 	{
 		return FVector(X * CellSize, Y * CellSize, Z);
 	}
+
+	/**
+	 * How high the ground stands at a point, in centimetres (X, Y in cells). The server's world is flat and
+	 * knows nothing of this: it is only how the ground is drawn, and everything that stands on the ground
+	 * (trees, the walker, the door) asks here, so they always agree.
+	 * Long swells laid across each other at odd angles, and shorter bumps on top that break the hollows up.
+	 * Measured over a 120-cell square: -51..+50 cm, half of it within about 13 cm of level, never steeper
+	 * than 12 degrees.
+	 */
+	inline double GroundHeight(double X, double Y)
+	{
+		return 20.0 * FMath::Sin(X * 0.212 + 1.3) * FMath::Cos(Y * 0.177 - 0.4)
+			+ 13.0 * FMath::Sin((X * 0.83 + Y * 0.56) * 0.39 + 2.1)
+			+ 10.0 * FMath::Sin((X * -0.47 + Y * 0.88) * 0.61 - 0.7) * FMath::Cos((X * 0.91 + Y * 0.42) * 0.33)
+			+ 9.0 * FMath::Sin(X * 1.31 + Y * 0.74 + 0.5) * FMath::Sin(Y * 1.17 - X * 0.58 + 1.9)
+			+ 4.0 * FMath::Sin(X * 2.3 - Y * 1.1 + 4.0) * FMath::Sin(Y * 2.6 + X * 0.9 + 0.3);
+	}
+
+	/**
+	 * Water stands at this height wherever the ground is lower: about one cell in twenty, in pools one to four
+	 * cells across gathered in the hollows. One level everywhere, so every pool lies flat.
+	 */
+	inline constexpr double WaterLevel = -27.0;
+
+	/** The point on the ground above (or below) a place on the server's flat grid. */
+	inline FVector OnGround(double X, double Y)
+	{
+		return FVector(X * CellSize, Y * CellSize, GroundHeight(X, Y));
+	}
+
+	/** The same, from a world position. */
+	inline double GroundHeightAt(const FVector& World)
+	{
+		return GroundHeight(World.X / CellSize, World.Y / CellSize);
+	}
 }
 
 /** [x, y, born, h, a, w, species, seed] */

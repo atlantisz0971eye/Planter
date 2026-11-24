@@ -257,7 +257,8 @@ AForestTrees* AForestWalker::FindTrees()
 
 void AForestWalker::SyncActor()
 {
-	SetActorLocation(Forest::ToWorld(X, Y));
+	// The server's world is flat; the ground it is drawn on is not. The body rides the ground.
+	SetActorLocation(Forest::OnGround(X, Y));
 }
 
 bool AForestWalker::IsBlocked(const UForestLink& Link, double AtX, double AtY) const

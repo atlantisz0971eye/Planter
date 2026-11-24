@@ -5,6 +5,7 @@
 #include "EngineUtils.h"
 #include "ForestDoor.h"
 #include "ForestEndScreen.h"
+#include "ForestGround.h"
 #include "ForestLink.h"
 #include "ForestTrees.h"
 #include "ForestWalker.h"
@@ -48,6 +49,7 @@ void APlanterGameMode::BeginPlay()
 	Super::BeginPlay();
 
 	UWorld* World = GetWorld();
+	SpawnUnlessPresent<AForestGround>(World, AForestGround::StaticClass());
 	SpawnUnlessPresent<AForestTrees>(World, TreesClass);
 	SpawnUnlessPresent<AForestWall>(World, WallClass);
 	SpawnUnlessPresent<AForestDoor>(World, DoorClass);

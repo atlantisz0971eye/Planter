@@ -229,7 +229,7 @@ void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 		return;
 	}
 
-	Target = Forest::ToWorld(InDoor.X, InDoor.Y);
+	Target = Forest::OnGround(InDoor.X, InDoor.Y);
 	if (InDoor.bJumped || !bWasShown)
 	{
 		// A jump (or a first appearance) is instant. Only the lure is a walk.
@@ -311,8 +311,11 @@ void AForestDoor::Pose(float DeltaSeconds, double Now, const FVector& Velocity)
 	Stride += Step * Speed / 26.0 * UE_DOUBLE_PI;
 	const FVector Way = Local.GetSafeNormal2D();
 	const double Lean = 7.0 * Walking;
+	// The ground under the keeper is not the ground under the door.
+	const FVector Feet = GetActorLocation() + GetActorRotation().RotateVector(KeeperOffset);
+	const double Footing = Forest::GroundHeightAt(Feet) - GetActorLocation().Z;
 	Stand->SetRelativeLocationAndRotation(
-		KeeperOffset + FVector(0.0, 0.0, FMath::Abs(FMath::Sin(Stride)) * 3.0 * Walking),
+		KeeperOffset + FVector(0.0, 0.0, Footing + FMath::Abs(FMath::Sin(Stride)) * 3.0 * Walking),
 		FRotator(-Way.X * Lean, 0.0, Way.Y * Lean + 4.0 * FMath::Sin(Stride) * Walking + 1.2 * FMath::Sin(Now * 0.9)));
 	Keeper->SetRelativeScale3D(FVector(KeeperScale, -KeeperScale, KeeperScale * (1.0 + 0.012 * FMath::Sin(Now * 1.7))));
 }
@@ -369,6 +372,7 @@ void AForestDoor::Tick(float DeltaSeconds)
 
 	const FVector Before = GetActorLocation();
 	FVector After = FMath::VInterpConstantTo(Before, Target, DeltaSeconds, WalkCellsPerSecond * Forest::CellSize);
+	After.Z = Forest::GroundHeightAt(After);
 	if (FVector::Dist2D(After, Target) > 4.0 * Forest::CellSize)
 	{
 		// Left far behind (a long hitch, a reconnect): be there.

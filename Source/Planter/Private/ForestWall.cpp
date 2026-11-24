@@ -14,7 +14,6 @@
 namespace
 {
 	constexpr int32 WallSection = 0;
-	constexpr int32 GroundSection = 1;
 	/** Points around the wall. Twice the server's 64 samples, like the 2D client. */
 	constexpr int32 Steps = 128;
 }
@@ -32,7 +31,6 @@ AForestWall::AForestWall()
 	Mesh->SetCastShadow(false);
 
 	WallMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestWall.M_ForestWall")));
-	GroundMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestGround.M_ForestGround")));
 }
 
 void AForestWall::BeginPlay()
@@ -48,15 +46,6 @@ void AForestWall::BeginPlay()
 	else
 	{
 		UE_LOG(LogForest, Warning, TEXT("Wall material %s is missing"), *WallMaterial.ToString());
-	}
-	if (UMaterialInterface* Material = GroundMaterial.LoadSynchronous())
-	{
-		GroundMID = UMaterialInstanceDynamic::Create(Material, this);
-		GroundMID->SetVectorParameterValue(TEXT("Tint"), GroundTint);
-	}
-	else
-	{
-		UE_LOG(LogForest, Warning, TEXT("Ground material %s is missing"), *GroundMaterial.ToString());
 	}
 
 	if (UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr)
@@ -114,7 +103,7 @@ void AForestWall::Tick(float DeltaSeconds)
 
 	UpdateFog(DeltaSeconds);
 
-	// The ground never moves; only the debug wall follows the shape.
+	// Only the debug wall follows the shape.
 	if (!bShowWall || !bMoving || !Space.bValid || Shown.Num() != Space.R.Num())
 	{
 		return;
@@ -241,19 +230,9 @@ void AForestWall::Rebuild()
 	TArray<FVector> WallVerts;
 	TArray<FVector> WallNormals;
 	TArray<FVector2D> WallUVs;
-	TArray<FVector> GroundVerts;
-	TArray<FVector> GroundNormals;
-	TArray<FVector2D> GroundUVs;
 	WallVerts.Reserve((Steps + 1) * 2);
 	WallNormals.Reserve((Steps + 1) * 2);
 	WallUVs.Reserve((Steps + 1) * 2);
-	GroundVerts.Reserve(Steps + 2);
-	GroundNormals.Reserve(Steps + 2);
-	GroundUVs.Reserve(Steps + 2);
-
-	GroundVerts.Add(Centre);
-	GroundNormals.Add(FVector::UpVector);
-	GroundUVs.Add(FVector2D(Space.Cx, Space.Cy));
 
 	// One extra column closes the ring without sharing UVs across the seam.
 	for (int32 I = 0; I <= Steps; ++I)
@@ -271,11 +250,6 @@ void AForestWall::Rebuild()
 		WallUVs.Add(FVector2D(U, 1.0));
 		WallUVs.Add(FVector2D(U, 0.0));
 
-		// The ground does not stop at the edge: the forest is meant to feel endless.
-		const FVector Far = Centre + Dir * (GroundRadiusCells * Forest::CellSize);
-		GroundVerts.Add(Far);
-		GroundNormals.Add(FVector::UpVector);
-		GroundUVs.Add(FVector2D(Far.X, Far.Y) / Forest::CellSize);
 	}
 
 	const TArray<FLinearColor> NoColors;
@@ -284,25 +258,17 @@ void AForestWall::Rebuild()
 	if (!bSectionsCreated)
 	{
 		TArray<int32> WallTris;
-		TArray<int32> GroundTris;
 		WallTris.Reserve(Steps * 6);
-		GroundTris.Reserve(Steps * 3);
 		for (int32 I = 0; I < Steps; ++I)
 		{
 			const int32 A = I * 2;
 			// Both materials are two-sided, so winding only has to be consistent.
 			WallTris.Append({ A, A + 1, A + 2, A + 2, A + 1, A + 3 });
-			GroundTris.Append({ 0, I + 2, I + 1 });
 		}
 		Mesh->CreateMeshSection_LinearColor(WallSection, WallVerts, WallTris, WallNormals, WallUVs, NoColors, NoTangents, false);
-		Mesh->CreateMeshSection_LinearColor(GroundSection, GroundVerts, GroundTris, GroundNormals, GroundUVs, NoColors, NoTangents, false);
 		if (WallMID)
 		{
 			Mesh->SetMaterial(WallSection, WallMID);
-		}
-		if (GroundMID)
-		{
-			Mesh->SetMaterial(GroundSection, GroundMID);
 		}
 		Mesh->SetMeshSectionVisible(WallSection, bShowWall);
 		bSectionsCreated = true;
@@ -310,6 +276,5 @@ void AForestWall::Rebuild()
 	else
 	{
 		Mesh->UpdateMeshSection_LinearColor(WallSection, WallVerts, WallNormals, WallUVs, NoColors, NoTangents);
-		Mesh->UpdateMeshSection_LinearColor(GroundSection, GroundVerts, GroundNormals, GroundUVs, NoColors, NoTangents);
 	}
 }

@@ -1,6 +1,6 @@
 // The edge of the space. In first person it is not a wall you can see: it is fog. The mist thickens as you near
 // the edge and is solid where the server stops you, and it thickens everywhere as the space closes in.
-// This actor drives the level's Exponential Height Fog from the server's shape, and lays ground that never ends.
+// This actor drives the level's Exponential Height Fog from the server's shape. (The ground is AForestGround.)
 // (The old visible wall is still here behind bShowWall, for debugging against the 2D view.)
 
 #pragma once
@@ -99,20 +99,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
 	FLinearColor FogColorCollapse = FLinearColor(0.03f, 0.007f, 0.005f);
 
-	// ---------- ground ----------
-
-	/** Forest litter, tiled on the ground mesh's UVs (which are in cells); vector parameter "Tint". */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	TSoftObjectPtr<UMaterialInterface> GroundMaterial;
-
-	/** Multiplies the ground texture: darker and a touch colder than the photographs it came from. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	FLinearColor GroundTint = FLinearColor(0.42f, 0.42f, 0.4f);
-
-	/** The ground reaches this far past the space's centre: far beyond anything the fog lets you see. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
-	float GroundRadiusCells = 400.f;
-
 	// ---------- the old visible wall (debug) ----------
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
@@ -153,9 +139,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> WallMID;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> GroundMID;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UExponentialHeightFogComponent> Fog;
