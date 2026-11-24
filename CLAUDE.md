@@ -16,9 +16,9 @@
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），接下来是 ⑤地面细节。M4 还差“打包一次 Windows 版本”。实时走进门只在回放里验证过。
+**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），接下来是 ⑤地面细节。M4 还差“打包一次 Windows 版本”。
 
-**⚠️ 2026-11-24 05:06 起编辑器起不来：Smart App Control 拦了新编译的 `UnrealEditor-Planter.dll`（见“搭建时踩过的坑”第一条）。这要用户决定怎么处理，Claude 不要自己去关安全设置。** 解决之前，哥布林那几个调过的默认值（袍子颜色、木头亮度）还没在画面里看过。
+（2026-11-24 05:06 编辑器曾因 Smart App Control 拦截新编译的模块而起不来；用户当天自己把 SAC 关掉了，之后正常。见“搭建时踩过的坑”第一条。）
 
 **自动联调的办法**：`node server.js` 跑起来 → `StartPIE` → 对 PIE 里的行走者 `/Game/Maps/UEDPIE_0_Forest.Forest:PersistentLevel.ForestWalker_0` 用 `set_properties` 设 `autoWalk`（`{x: 前后, y: 左右}`）和 `autoTurn`（度/秒），相当于按住按键 → 读 `forest/recordings/` 里最新的 `.jsonl`（服务器把每个 pose 记成 `player` 行，带 `blocked`/`wall` 和 `ms`）来核对。单次按键可以用 `SlateInspectorToolset.PressKey`（例如 `R`）。编辑器在后台只有 3 fps，测之前把 `/Script/UnrealEd.Default__EditorPerformanceSettings` 的 `bThrottleCPUWhenNotForeground` 临时设成 false，测完改回去。
 
@@ -87,7 +87,7 @@
       - 材质：袍子 `M_GoblinCloth`（参数 `Color`，用地面贴图当污渍）、木头 `M_DoorWood`（借用野生树皮贴图，参数 `Brightness`）、面具/皮肤/眼洞/铁环/绳子用 `M_ForestSolid`。颜色都是 `AForestDoor` 上的属性，在 `Dress()` 里按材质槽名（`CT_Robe`、`CT_Mask`、`CT_Skin`、`CT_Void`、`CT_Wood`、`CT_Sky`、`CT_Iron`）套上去。
       - 模型是在 Blender 里用脚本搭的（没有用生成器）。可编辑的源文件 `SourceArt/Goblin/goblin_door.blend`，导出的 `SM_Goblin.fbx`、`SM_CarcosaDoor.fbx` 在旁边。哥布林的网格举的是 +Y 那只手，组件用 Y 缩放 −1 镜像，让举手的一侧朝向门。
       - **怎么测**（门只在玩家“不可预测”时才出现，自动行走触发不了）：`Tools/make-door-fixture.mjs <某个录制> <输出.jsonl>` 生成一段假录制——观看者站着不动，门在他面前依次闪现（2–10 秒）、站定、被牵着走过去再回来（15.5–26 秒）、瞬移两次（29.5 秒和 38 秒）。然后 `node server.js --replay <输出> --port 8792`，把 `/Script/Planter.Default__PlanterGameMode` 的 `serverUrl` 设成 `ws://127.0.0.1:8792/ws?role=viewer`，`StartPIE`，隔一秒多抓一张图拼成总览。
-      - 这样验证过的：站定时的样子、牵着走时门的倾斜和哥布林的位置、瞬移后的残影竖线和新位置的摆动、绳子连在手和铁环之间、天空在 0.5 亮度下能看清。**没验证的**：闪现阶段（抓图开始晚了，没拍到）、所有随时间的手感（步伐、摆动的快慢）、从很远的雾里看那块黄光有多显眼、和真正的服务器一起跑、袍子和木头调暗之后的样子（见最上面的 ⚠️）。哥布林旁边如果正好有树，会和树穿插（服务器只保证门那一格和上面一格不长树）。
+      - 这样验证过的：站定时的样子、牵着走时门的倾斜和哥布林的位置、瞬移后的残影竖线和新位置的摆动、绳子连在手和铁环之间、天空在 0.5 亮度下能看清。闪现阶段也拍到了（连拍：`m` 很低时基本看不到，站定前约 1.5 秒出现一次 0.6 秒左右的闪现、消失、然后站定；更早那些不到 0.1 秒的闪现连拍抓不到）；袍子调暗（脏芥末色）和木头调暗后的样子也看过。用户自己和真服务器玩过一局并走进了门（日志 15:25 `over: door at gen 96 after 105 s`），所以**实时走进门是通的**。**没验证的**：所有随时间的手感（步伐、摆动的快慢、闪现的节奏）、从很远的雾里看那块黄光有多显眼。用户对这一版的看法还没听到。哥布林旁边如果正好有树，会和树穿插（服务器只保证门那一格和上面一格不长树）。
       - 注意：不要用 Kevin Ross 的“黄印”图形（见下）。现在的设计里没有任何符号。
     - 没做的：倒木、换真正的树模型、被遗忘树种的褪色现在只是往野生树皮偏。镜头的运动手感（弹簧、步伐）只看过静态截图，要用户实际玩了再调。
   - 注意：流传最广的“黄印”图形是 Kevin Ross 1989 年为 Chaosium 画的，不属于公有领域的原著，不要照用，要自己设计。
@@ -188,7 +188,7 @@ Start-Process "E:\Unreal_Engine\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" -
 - **没有“新建关卡”的工具**：`AssetTools.duplicate` 复制 `/Engine/Maps/Templates/Template_Default`，`save_assets` 之后才能 `load_level`。
 - **没有执行控制台命令的工具**（只有 `SearchCVars`）。要临时改 C++ 默认值可以对 CDO 设属性，例如 `/Script/Planter.Default__PlanterGameMode` 的 `serverUrl`（不保存，重启编辑器就还原）。
 - **截图**：`EditorAppToolset.CaptureEditorImage`（PIE 时能看到游戏画面）返回的 base64 太大，会被存到会话的 `tool-results` 文件里；用 PowerShell 取出 `"data"` 字段、`[Convert]::FromBase64String` 写成 PNG 再用 Read 看。`CaptureViewport` 必须给 `captureTransform`。
-- **PIE**：`StartPIE`（`warmupSeconds` 是等待时间）/ `StopPIE`。编辑器在后台时帧率被限到约 3 fps，这时 pose 也只有 3 Hz，属正常。
+- **PIE**：`StartPIE` 的参数要包在 `options` 里：`{"options": {"bSimulate": false, "playMode": "PlayMode_InViewPort", "warmupSeconds": 0.5}}`；`StopPIE` 不带参数。`StartPIE` 有时报 “PIE ended before warmup completed”，其实已经启动了，用 `IsPIERunning` 确认。要拍开局头几秒的东西：从一次 MCP 调用到下一次 PowerShell 调用之间有约 9 秒延迟，所以先在后台开一个连拍循环，再调 `StartPIE`。编辑器在后台时帧率被限到约 3 fps，这时 pose 也只有 3 Hz，属正常。
 - 给 ISM 用的材质要勾 `bUsedWithInstancedStaticMeshes`（`M_ForestTree` 已勾）。
 
 ## Blender MCP
@@ -239,12 +239,12 @@ UBT 输出里的 “Failed to start git process” 是因为 git 不在 PATH 上
 
 ## 搭建时踩过的坑
 
-- **Smart App Control 会拦新编译的游戏模块（2026-11-24 05:06 第一次遇到，未解决）。** 症状：编辑器启动时弹窗 “The game module 'Planter' could not be loaded…”，然后退出；`Saved/Logs/Planter.log` 里是 `Failed to load '…/UnrealEditor-Planter.dll' (GetLastError=4551)`。4551 是 Windows 的“应用控制策略阻止了此文件”。确认办法：
+- **Smart App Control 会拦新编译的游戏模块（2026-11-24 05:06 遇到；用户当天自己在 Windows 安全中心把 SAC 关了，现在状态是 0，问题不再出现。下面留作记录，换机器或重装系统后可能再遇到）。** 症状：编辑器启动时弹窗 “The game module 'Planter' could not be loaded…”，然后退出；`Saved/Logs/Planter.log` 里是 `Failed to load '…/UnrealEditor-Planter.dll' (GetLastError=4551)`。4551 是 Windows 的“应用控制策略阻止了此文件”。确认办法：
   ```powershell
   (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy').VerifiedAndReputablePolicyState   # 1 = 开启，2 = 评估，0 = 关闭
   Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; StartTime = (Get-Date).AddMinutes(-10) } | Select-Object -First 6 TimeCreated, Id, Message
   ```
-  这台机器上是 1（开启），事件 3077/3118 写明是 Smart App Control 拦了这个 DLL。原因：每次编译出来的 DLL 都是没签名的新文件，SAC 靠云端信誉逐个判断；当天之前十几次编译都放行了，这一次没放行，重启编辑器也一样被拦。代码本身没问题（同一份代码只改了三个默认数值）。**关不关 SAC 是用户的决定，Claude 不要去改安全设置**；而且 SAC 一旦关掉，不重装/重置 Windows 就开不回来，要把这一点告诉用户。
+  当时这台机器上是 1（开启），事件 3077/3118 写明是 Smart App Control 拦了这个 DLL。原因：每次编译出来的 DLL 都是没签名的新文件，SAC 靠云端信誉逐个判断；当天之前十几次编译都放行了，这一次没放行，重启编辑器也一样被拦。代码本身没问题（同一份代码只改了三个默认数值）。**关不关 SAC 是用户的决定，Claude 不要去改安全设置**；而且 SAC 一旦关掉，不重装/重置 Windows 就开不回来，要把这一点告诉用户。
 
 - **`APawn` 的子类里局部变量别叫 `Controller`**：会遮蔽成员，UE 把 C4458 当错误。
 - 源码里可以直接写中文字符串（`TEXT("中文")`）：文件存成 UTF-8，UBT 默认带 `/utf-8`。
