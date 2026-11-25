@@ -20,6 +20,8 @@
 *.obj binary
 *.glb binary
 *.gltf binary
+*.ico binary
+*.icns binary
 *.png binary
 *.jpg binary
 *.jpeg binary

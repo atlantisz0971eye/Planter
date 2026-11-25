@@ -81,6 +81,8 @@ if ($LASTEXITCODE -ne 0) { throw "packaging failed ($LASTEXITCODE)" }
 
 $Game = Join-Path $Out 'Windows\Planter'
 if (-not (Test-Path $Game)) { throw "expected the packaged project folder at $Game" }
+# (the archive folder is not emptied between runs, and copying a folder onto one that is there puts it inside it)
+if (Test-Path (Join-Path $Game 'Audio')) { Remove-Item (Join-Path $Game 'Audio') -Recurse -Force -Confirm:$false }
 Copy-Item (Join-Path $Project 'Audio') (Join-Path $Game 'Audio') -Recurse -Force
 Copy-Server (Join-Path $Game 'Server')
 '{0}: {1:N0} MB in all' -f (Join-Path $Out 'Windows'), ((Get-ChildItem (Join-Path $Out 'Windows') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)

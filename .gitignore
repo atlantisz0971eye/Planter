@@ -3,8 +3,14 @@ Binaries/
 Intermediate/
 Saved/
 DerivedDataCache/
-Build/
-!Build/**/*.ico
+# (of Build/, only the icons are kept: the .ico the Windows build looks for, and the Mac's icon catalogue)
+Build/*
+!Build/Windows/
+Build/Windows/*
+!Build/Windows/Application.ico
+!Build/Mac/
+Build/Mac/*
+!Build/Mac/Resources/
 
 # Plugin build output
 Plugins/**/Binaries/
