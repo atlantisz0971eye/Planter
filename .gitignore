@@ -49,3 +49,6 @@ Desktop.ini
 # Source models that can be downloaded again (Poly Haven, CC0; ids are listed in CLAUDE.md).
 # What was baked from them is kept in SourceArt/Baked, what was imported is in Content/Forest.
 SourceArt/PolyHaven/*/
+
+# Sound sets as they were downloaded; what the game uses of them is in Audio/ (see Audio/SOURCES.txt).
+SourceArt/Audio/downloads/

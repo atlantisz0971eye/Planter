@@ -90,6 +90,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetDial() const { return static_cast<float>(Dial); }
 
+	/** The door's note on the same dial, 0..1; how present the door is to the device, 0..1; and how squarely the aerial faces it, 0..1. */
+	float GetNote() const { return static_cast<float>(Note); }
+	float GetPull() const { return static_cast<float>(Pull); }
+	float GetAim() const { return static_cast<float>(Gain); }
+
 	/** How well the dial matches the door's note, 0..1. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetTuned() const { return static_cast<float>(Tuned); }

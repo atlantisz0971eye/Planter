@@ -15,7 +15,9 @@ public class Planter : ModuleRules
 			// The generated trunk and limb meshes (ForestTrees.cpp)
 			"MeshDescription", "StaticMeshDescription",
 			// The rope between the keeper's hand and the door (ForestDoor.cpp)
-			"CableComponent" });
+			"CableComponent",
+			// The mixer that makes every sound the game has (ForestSound.cpp)
+			"AudioMixer" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

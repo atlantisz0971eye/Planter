@@ -11,6 +11,7 @@
 #include "ForestDoor.h"
 #include "ForestGround.h"
 #include "ForestLink.h"
+#include "ForestSound.h"
 #include "ForestTrees.h"
 #include "ForestWall.h"
 #include "GameFramework/PlayerController.h"
@@ -370,6 +371,7 @@ void AForestWalker::ChooseMenu()
 		return;
 	}
 	UForestLink* Link = GetLink(this);
+	AForestSound::Cue(this, EForestCue::MenuChoose);
 	switch (Choices[MenuIndex])
 	{
 	case EForestChoice::Begin:
@@ -432,6 +434,7 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 		{
 			MenuIndex = (MenuIndex + Step + Count) % Count;
 			ShowMenu();
+			AForestSound::Cue(this, EForestCue::MenuMove);
 		}
 		if (AutoChoose >= 0)
 		{
@@ -460,6 +463,7 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 		{
 			SinceTurn = 0.0;
 			Device->TurnPage();
+			AForestSound::Cue(this, EForestCue::PageTurn);
 		}
 	}
 	else if (bMenuKey && bHasWorld && Link && Link->IsPlayer() && Link->IsLive())

@@ -1,0 +1,20 @@
+﻿Recordings in this folder are loaded as they are, at run time, by AForestSound (Source/Planter/Private/ForestSound.cpp).
+They are not Unreal assets. 48 kHz, mono, 16 bit. When the game is packaged, this folder has to be listed under
+Project Settings > Packaging > Additional Non-Asset Directories To Copy.
+
+All of them are CC0 (public domain dedication). Trimmed, made mono and brought to one level here; nothing else.
+
+step_leaf_*, step_gravel_1, step_stone_1, step_soil_1
+    "Different steps on wood, stone, leaves, gravel and mud", TinyWorlds, CC0
+    https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+
+step_wet_1 .. step_wet_10
+    "25 CC0 mud sfx", CC0 (the ten shortest of the twenty-five)
+    https://opengameart.org/content/25-cc0-mud-sfx
+
+wade_1, wade_2
+    "Water Splash and sand footsteps", Peludo, CC0 (splash1, splash2)
+    https://opengameart.org/content/water-splash-and-sand-footsteps
+
+Everything else the game sounds like (the device, Yasmine's calls, the fog, the door, cloth, breath, wood) is made in
+code and has no recording behind it.

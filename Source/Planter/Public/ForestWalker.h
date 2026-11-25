@@ -359,6 +359,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float AutoTurn = 0.f;
 
+	/** Where the step is: one stride is a full turn (two footfalls), and how strongly the walker is stepping, 0..1. */
+	double GetStepPhase() const { return StepPhase; }
+	double GetStepAmount() const { return StepAmount; }
+
 	/** Position in server cells. */
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	FVector2D GetCellPosition() const { return FVector2D(X, Y); }
