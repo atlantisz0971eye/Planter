@@ -22,8 +22,11 @@ Windows 试玩版 / Windows test build
 ------------
 - 提示缺少 VCRUNTIME140.dll 或 MSVCP140.dll：
   运行一次 Engine\Extras\Redist\en-us\vc_redist.x64.exe（微软的运行库），再启动。
-- 被直接拦下、没有“仍要运行”的选项：你的电脑开着 Smart App Control，
-  它不放行没有签名的程序。请告诉把游戏发给你的人。
+- 被直接拦下、没有“仍要运行”的选项，或者弹出一个写着
+  “Couldn't start ... CreateProcess() returned 11c7” 的错误框：
+  你的电脑开着 Smart App Control（智能应用控制），它不放行没有签名的程序。
+  可以试一次：右键压缩包 → 属性 → 勾上“解除锁定” → 确定，然后重新解压再运行。
+  还不行的话，这台电脑目前玩不了这个版本，请告诉把游戏发给你的人。
 - 启动后一直是林子的画面、没有菜单：同样请告诉发给你的人。
 
 需要什么样的电脑
@@ -97,8 +100,12 @@ If it does not start
 --------------------
 - It says VCRUNTIME140.dll or MSVCP140.dll is missing:
   run Engine\Extras\Redist\en-us\vc_redist.x64.exe once (Microsoft's runtime), then start again.
-- It is blocked with no "Run anyway" to click: Smart App Control is on on your PC,
-  and it does not let unsigned programs run. Tell whoever sent you the game.
+- It is blocked with no "Run anyway" to click, or an error box says
+  "Couldn't start ... CreateProcess() returned 11c7":
+  Smart App Control is on on your PC, and it does not let unsigned programs run.
+  One thing to try: right-click the zip > Properties > tick "Unblock" > OK,
+  then extract it again and run it.
+  If that does not help, this PC cannot run this build for now. Tell whoever sent you the game.
 - It starts but only shows the wood, with no menu: tell whoever sent you the game.
 
 What it needs
