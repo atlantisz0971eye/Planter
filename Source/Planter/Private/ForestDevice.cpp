@@ -594,7 +594,7 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		// More above or below than is shown.
 		if (First > 0)
 		{
-			Words(TEXT("^"), 256.0, 142.0, 0.9, Phosphor * 0.5f);
+			Words(TEXT("^"), 256.0, 134.0, 0.7, Phosphor * 0.5f);
 		}
 		if (First + Shown < Count)
 		{

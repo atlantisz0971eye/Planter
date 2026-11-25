@@ -2,7 +2,7 @@
 
 这份文件给之后在本项目里工作的 Claude 会话看：记录已经搭好的工具链、怎么连上 Unreal / Blender、写代码的约定，以及搭建时踩过的坑。环境有变化时请更新这里。
 
-最后更新：2026-11-24
+最后更新：2026-11-25
 
 ## 当前进度（新会话先看这里）
 
@@ -16,7 +16,7 @@
 | C++ 编译（VS 2026 + UBT） | ✅ `PlanterEditor` 已编译成功，模块 `Planter` 已在编辑器里加载 |
 | Git | ✅ `main` 分支，关键提交：`1c7b192` 初始提交，`8b256a2` 转成 C++ 项目（之后的提交看 `git log`） |
 
-**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），⑤地面细节（起伏、水滩、石头）的第一版也做了。五步都有了第一版；门按用户的反馈做了第二版（靠画面扭曲找门，见“门的第二版”）；之后加了腕上的终端、绊倒和涉水，游戏改成英文（见“腕上的终端”一条）；再之后是进门后的结局（“叙事和结局”）和主角的身体（“主角的身体”）。都等用户玩过再调。M4 还差“打包一次 Windows 版本”。
+**下一步：** 美术方案（见“第四轮”）做到了第④步（哥布林和门的第一版已做，等用户看过再改），⑤地面细节（起伏、水滩、石头）的第一版也做了。五步都有了第一版；门按用户的反馈做了第二版（靠画面扭曲找门，见“门的第二版”）；之后加了腕上的终端、绊倒和涉水，游戏改成英文（见“腕上的终端”一条）；再之后是进门后的结局（“叙事和结局”）和主角的身体（“主角的身体”）。都等用户玩过再调。2026-11-25 做了自带密钥（BYOK）、终端上的设置页、游戏自带服务器，并**打出了第一个 Windows 包**（`Tools/package.ps1` → `Packaged/Windows/Planter.exe`，见“自带密钥”一条）；macOS 版要在用户的 Mac 上做，还没开始。
 
 （2026-11-24 05:06 编辑器曾因 Smart App Control 拦截新编译的模块而起不来；用户当天自己把 SAC 关掉了，之后正常。见“搭建时踩过的坑”第一条。）
 
@@ -209,7 +209,7 @@
       - 已知的毛病：菜单底下那行操作提示偏小；菜单里的 LANGUAGE 一行显示的是“当前语言”，选它是切到另一种，第一次看可能要反应一下。
     - **声音（2026-11-25，第一版；用户定的：素材可以下载、不做蓝调（那是他另一个项目的）、呼吸声按方案做）：**
       - **全部声音是一条立体声流，在代码里做出来的**（`ForestSound.h/.cpp`）：`UForestMixer`（`USynthComponent` 的子类，模块依赖加了 `AudioMixer`）在音频线程里把所有东西加起来；`AForestSound`（GameMode 生成）在游戏线程里决定什么时候响什么，只听服务器的消息和行走者/终端的状态，不决定任何玩法。**没有配乐，没有任何 Unreal 的声音资产。**
-      - **为什么不用声音资产**：MCP 没有导入音频的工具；把 wav 丢进 Content 编辑器也没有自动导入（设置是开着的，编辑器在后台时就是不动）。所以录音放在项目根目录的 `Audio/`（不是 Content），运行时直接读 wav（16 位 PCM）。**打包时要把 `Audio` 加进 Project Settings → Packaging → Additional Non-Asset Directories To Copy**，还没做。
+      - **为什么不用声音资产**：MCP 没有导入音频的工具；把 wav 丢进 Content 编辑器也没有自动导入（设置是开着的，编辑器在后台时就是不动）。所以录音放在项目根目录的 `Audio/`（不是 Content），运行时直接读 wav（16 位 PCM）。打包时由 `Tools/package.ps1` 把 `Audio` 拷进包里（引擎的 Additional Non-Asset Directories 只认 Content 下面的目录，用不上）。
       - **录音只有脚步**（`Audio/SOURCES.txt` 里有出处，都是 OpenGameArt 上的 CC0）：落叶 2、泥土 1、湿泥 10、涉水 2、石头 1、碎石 1。原始下载在 `SourceArt/Audio/downloads/`（没进仓库）。ogg 转 wav 是在 Blender 里用 `aud` 模块读成 numpy 再用 `wave` 写的（这台机器没有 ffmpeg；`aud.Sound.write` 会报错，别用）。Kenney 的包没拿到（下载链接是脚本生成的）。
       - **其余都是算出来的**：衣服摩擦和呼吸是带通噪声；树的吱嘎是一串越来越快的脉冲过两个共振；枯死是噪声脉冲加几粒高频；终端的继电器、按键、提示音是短促的“敲击音”（`Ping`）；Yasmine 的呼唤是一个带泛音的五度和音；空间合拢是 62 Hz 附近两个略微失谐的低音；门边的耳鸣是 3150 Hz 附近两个音；终端调频是两个纯音（旋钮一个、门一个），没对准时互相打拍，对上了合成一个。
       - **三件画面做不到的事**：① 她每次播种（解救除外），那个位置就响起她的呼唤，随她等待的 20 秒变弱，按方位分左右、按距离变轻（`CallReachCells` 20 格）；被回应时往上打开，落空时沉下去。② 雾越浓，林子里的声音越闷、越轻（一阶低通 9 kHz→620 Hz），空间在合拢时有低音，雾很近时呼吸声才上来。③ 门的显现值从不涨变成涨（= 法则刚改变了自己）时，所有持续的音一起往下沉一下，外加一声没有方向的低钟；黄衣瞬移时耳鸣被掐断。
@@ -240,6 +240,25 @@
       - **怎么测**：`Tools/make-veil-fixture.mjs <某个录制> <输出.jsonl>`：空间一直贴着观看者（能见距离不到三格、雾偏红），只朝门伸出一条；门在 14 格外出现（闪光），观看者走到 9 / 7 / 5 / 3.5 / 2 格各停三秒，然后门瞬移到右前方十格（闪光），观看者再追过去。同门的测法（8792、viewer）；闪光只有四分之一秒，连拍间隔要压到 0.1–0.15 秒才拍得到。
       - 这样验证过的（截图）：14 格外闪光里门和黄衣的剪影；9 格处的淡点；7 格处白面具加门框的逆光剪影；5 格雾开始退、看得到黄衣的身体；3.5 格以内整个人和门清楚；瞬移那一下，眼前的旧门合成一条竖线、右边十格外亮起新位置的剪影。**没验证的**：一切随时间的东西——闪光会不会太刺眼或太像闪电、雾退开的快慢（跟着 `FogEaseSpeed`，约半秒）、黄衣一闪一闪的阶段里面具跟着闪是什么观感；真实游戏里树多的时候这些还剩多少；面具在 5–9 格会不会又变成“看到就跑过去”的目标（它很暗，但这要用户玩了才知道）；亮度是在偏红的浓雾里定的，灰雾里没看。
       - 已知的毛病：闪光是一张圆盘，正对着看得出圆的边；背对着门的时候什么都看不到（没有做“整片雾跟着亮一下”）；光晕和闪光会被地面齐齐切掉下半截。
+    - **自带密钥（BYOK）、终端上的设置、游戏自带服务器、打包（2026-11-25，用户：“我想做游戏打包了……给服务器一个通用大模型的 api 接口，在游戏设置里完善一下，并且完善游戏的各个画面与音效设置”；他定的：没有密钥也能玩（念固定句子）、原生支持 Claude、“主流大模型都可以适配”、Mac 是 M3 Max 的 MacBook）——第一版，用户还没用过：**
+      - **服务器（`forest`，提交 `1baf4f0`）**：`sim/llm.js` 的 `PROVIDERS` 是服务商表（deepseek、openai、anthropic、gemini、openrouter、qwen、moonshot、zhipu、local、custom）。两种接法：`openai`（chat completions 格式，绝大多数服务）和 `anthropic`（Claude 的 Messages API，走官方 SDK `@anthropic-ai/sdk`——**服务器从此有了第一个 npm 依赖**，`node_modules/` 不进仓库，换机器后在 `forest` 里跑一次 `npm install`；SDK 是按需加载的，没装时别的服务照常）。
+        - **不是每个服务都收每个字段**：请求被 400/422 拒绝时换一个更朴素的形式重试（去掉强制 JSON、把 `max_tokens` 换成 `max_completion_tokens`、去掉 `temperature`；Claude 那边是去掉服务端回退 `fallbacks`、再去掉 `effort`），成功的形式按“地址+模型”记住。Claude 默认模型 `claude-opus-5-5`、`effort: low`（它的思考关不掉，这里只是几句短话）。本地模型吐出来的 `<think>…</think>` 会被去掉。
+        - **表里只有 DeepSeek 和 Claude 写了默认模型名**，其余留空，由玩家从服务自己的 `/models` 列表里选（列表里明显不是对话模型的会被滤掉），这样这里没有会过期的模型名。**各家的地址是凭记忆写的，只有 DeepSeek 真的用过**；Claude 的路只对着本机的假接口跑通过（SDK 能加载、能发请求、能读回答），没用真密钥试过。
+        - **密钥的规矩**：只在服务器内存里；来自环境（`.env` 的 `DEEPSEEK_API_KEY` 照旧，另有 `FOREST_LLM_PROVIDER` / `FOREST_LLM_URL` / `FOREST_LLM_MODEL` / `FOREST_LLM_KEY`）或 player 发来的 `llm` 消息（见 `PROTOCOL.md`）；永远不发回任何客户端、不打印、不进录制，错误信息里出现密钥会被抹掉。**请求发往的地址一变，旧密钥就被忘掉**（否则本机任何能连上的程序都可以把地址改成自己的，把密钥骗走）。自定义地址必须是 https，只有本机和局域网可以是 http。
+        - 没有模型时她念的固定句子重写了（中英各 36 句，按提示词里的那个她写的：伸手、不指路、不数数），发完一轮再洗牌，不再在句尾加编号（`kin.js` 允许替身句子重复）。
+        - 新的启动参数：`--data <目录>`（录制放哪）、`--no-record`（不录）、`--parent <进程号>`（那个进程没了就退出）。
+        - **测试**：会话临时目录里的 `byok-test.mjs`（没进仓库）：在本机起一个假的 chat-completions 服务和一个假的 Claude 接口，再起三个测试服务器，20 项全过。**PowerShell 里 `$env:X = ''` 等于删掉这个变量**，所以不能用它来“清空密钥”——子进程照样会从 `.env` 读到真密钥；要不带密钥起测试服务器，用 `$env:FOREST_LLM_PROVIDER = 'local'`。
+      - **游戏自带服务器**：`UForestLink::StartOwnServer()`——编辑器之外（`-game` 或打包版）、又没有用 `-ForestUrl=` / `forest.Url` 指定服务器时，去找 `<项目>/Server/node.exe` 和 `<项目>/Server/forest/server.js`，找到就用一个空闲端口在后台起它（`--no-record --parent <游戏进程号>`；命令行加 `-ForestRecord` 则录到 `<Saved>/Forest/recordings`），游戏退出时关掉。找不到就照旧连 `ServerUrl`（8791）。**编辑器里（PIE）永远连 `ServerUrl`。** `Server/` 是 `Tools/package.ps1 -ServerOnly` 拷出来的（不进仓库）：**按白名单拷**（`server.js`、`ws.js`、`recorder.js`、`package*.json`、`sim/`、`node_modules/`），`.env` 和录制绝不能进去，脚本最后还会查一遍。实测：`-game` 启动后日志里 `Started the game's own mind server on port …`、连上、`key none`；关游戏后 node 进程跟着没了。
+      - **玩家的模型设置在 UE 这边**（`UForestLink`：`ChooseService` / `SetModelName` / `SetModelAddress` / `SetModelKey` / `ForgetModelKey` / `SetModelOn` / `TestModel` / `ListModels`，状态 `GetModel()`，有变化时 `OnModel`）：存在 `<Saved>/Model.json`（**明文**，每个服务一条：模型、密钥、地址；打包后在 `%LOCALAPPDATA%\Planter\Saved\`），每次以 player 身份连上就发给服务器。**这台机器上什么都没选过时，UE 只问不改**，所以开发时服务器自己从 `.env` 读到的 DeepSeek 密钥照常用。密钥从不写进日志。
+      - **设置页都在终端上**（`ForestWalkerMenu.cpp`，菜单从 `ForestWalker.cpp` 搬出来了；每一行是一个 `FForestMenuLine`：文字、点击做什么、左右调什么）：开始/暂停菜单多了 SETTINGS → PICTURE（窗口、分辨率、画质、渲染比例、垂直同步、帧率上限、亮度）、CAMERA（晃动、视野、噪点和色散、画面弯曲、鼠标）、SOUND（总音量、脚步和呼吸、林子和她的呼唤、终端）、HER VOICE（服务、模型、地址、密钥、测试、使用模型、忘掉密钥）。**A/D 或左右键调数值**，Tab/Esc 返回上一页。
+        - 画面那几项是引擎的 `UGameUserSettings`（窗口和分辨率离开这一页时才生效，其余立刻生效；**在编辑器里调会改到编辑器自己的画质**，测完调回去）。其余的在 `Forest::Options()`（`ForestOptions.h`，存在 `GameUserSettings.ini` 的 `[Planter.Forest]`）：镜头每帧读它，混音器按三路总线（`PartGain`）乘上去。亮度是引擎的显示 gamma，只在编辑器外生效。**画面弯曲最低只能调到 50%，不能关**（那是找门的方式）。
+        - **密钥不打字**：复制好，在 KEY 那一行点一下，从剪贴板取（`FPlatformApplicationMisc::ClipboardPaste`），屏上只显示末四位。模型名和自定义地址也是粘贴。测试用的调试属性：`autoPoint`（把手移到第几行）、`autoNudge`（调一格，正负）、`pasteInstead`（代替剪贴板）；`autoChoose` 照旧。可以用 `ProgrammaticToolset.execute_tool_script` 连着设几次，中间 `time.sleep(0.5)`，游戏会在两次之间跑帧。
+        - 终端的菜单现在最多显示 6 行（有提示行时 5 行），更长的跟着手滚动；太长的一行自动缩小；列表下面有一行琥珀色的提示（测试结果、粘贴成没成）。
+        - 这样验证过的（PIE、中文界面、测试服务器 8793 + 本机假接口 8899）：各页的显示和调节、服务列表、粘贴地址和（假的）密钥、拉模型列表并选一个、测试得到“它回答了”、`Model.json` 的内容。**没验证的**：真人用键盘鼠标操作的手感；任何真的服务（要用户自己粘贴密钥试）；窗口模式和分辨率的切换（编辑器里不生效）；亮度；英文界面下各行的宽度；提示行在最后一次调大之后的样子（改完只编译过，没再截图）。
+        - 测完要收拾：删掉 `Saved/Model.json`（里面是测试用的假密钥和 custom 服务，留着的话下次会把用户真服务器的 DeepSeek 换掉）。
+      - **打包**：`Tools/package.ps1`（先关编辑器）：`RunUAT BuildCookRun … -clientconfig=Shipping`，产物在 `Packaged/Windows/`，然后把 `Audio/` 和 `Server/` 拷进 `Packaged/Windows/Planter/`（打包版里 `FPaths::ProjectDir()` 就是这个文件夹）。**引擎的 “Additional Non-Asset Directories” 只认 Content 下面的目录**，所以这两样是脚本拷的。`DefaultGame.ini` 里：Shipping、`/Game/Forest` 整个目录强制烘焙（好些材质和网格是运行时按路径找的）。三个 MCP 相关插件在 `.uproject` 里限定为只在编辑器加载。**第一次打包就成功了**（缓存热的时候 2 分 42 秒；`Packaged/Windows/` 共 625 MB，其中服务器 115 MB，Node 自己就占了九十多）。实测打包出来的 `Planter.exe`：能启动、自己拉起了服务器（`node.exe … --port <空闲端口> --parent <游戏进程号> --no-record`）、连上后出现开始菜单、林子和终端画面正常、中文字形正常（引擎的回退字体进了包）、关掉后 node 跟着退出。**没验证的**：开始菜单之后的任何东西（从这边没法给打包版送按键）、声音（Shipping 版没有日志，我也听不见）、没装过 UE 和 VC 运行库的机器、开着 Smart App Control 的机器。打包版的存档在 `%LOCALAPPDATA%\Planter\Saved\`（设置、`Model.json`）；我测完把它删了，用户第一次运行是干净的。抓打包版窗口：`PrintWindow` 对进程 `Planter-Win64-Shipping` 的主窗口同样有效。
+      - **macOS**：UE 只能在 Mac 上构建 Mac 版（用户有 M3 Max）。要在那边做的：装 UE 5.8 和 Xcode、拉两个仓库、`forest` 里 `npm install`、把 `package.ps1` 的做法照搬成 shell（Node 换成 macOS arm64 的；`StartOwnServer` 已经按平台找 `node` / `node.exe`）。没验证的风险：手写的 HLSL 节点转 Metal、Lumen/虚拟阴影/Substrate 在 M3 上的帧率、没签名公证的应用会被 Gatekeeper 拦。
+      - 还没做的：随包附上 Node 的许可证文本（本机的 Node 安装目录里没有 LICENSE 文件，分发 `node.exe` 需要带上）；代码签名；设置里没有“恢复默认”；`over.law` 仍然没地方显示。
     - **地面细节（2026-11-24，用户：“我想地面有一些随机起伏以及水滩还有石头”）：**
       - **起伏**：`Forest::GroundHeight(x, y)`（`ForestTypes.h`，x、y 用格）是全场唯一的地面高度：几道长波浪斜着叠在一起，再加短一些的鼓包。实测 −51…+50 cm，一半在 ±13 cm 以内，最陡 12°。**服务器的世界仍然是平的**，这只是画法；树（`Shape()` 里的 `Base`，树干多埋 9 cm 免得斜坡上露底）、灌丛（按各自位置取高度）、边缘外的背景树、行走者（`SyncActor` 用 `Forest::OnGround`）、门和哥布林（各取各的地面高度）都问这个函数。**改这个函数就是改所有东西的落脚点，不要在别处另算高度。**
       - **水滩**：水只有一个高度 `Forest::WaterLevel`（−27 cm），是 `AForestGround::Water` 一整张平面，地形低于它的地方露出来就是水滩。所以每个水滩都是平的，形状跟着洼地走，约占 5% 的面积，一到四格大、成群出现在低处。材质 `M_ForestWater`（很暗、粗糙度 0.05，当镜子用）。`M_ForestGround` 和 `M_ForestStone` 里加了“近水变湿”：从水位往上 `WetBand`（12 cm）以内颜色变深、变光滑（材质参数 `WaterLevel`、`WetBand`，按世界坐标 Z 算）。调水位前先用脚本量：`scratchpad` 里的 `ground-trial2.mjs` 没进仓库，做法是把高度函数抄进 node，统计分位数并打印字符俯视图（−27 时水面约 5%；第一版只有长波浪时水滩是五格宽的大池塘，加了短鼓包才碎成小水滩）。
