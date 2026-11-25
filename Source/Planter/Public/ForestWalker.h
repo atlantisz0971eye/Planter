@@ -21,6 +21,25 @@ class UMaterialInterface;
 class UStaticMeshComponent;
 class USpotLightComponent;
 
+/** Which menu the device is showing. */
+enum class EForestMenu : uint8
+{
+	None,
+	/** Before the first walk. */
+	Start,
+	/** Called up during a walk (Tab, or Escape outside the editor). */
+	Pause,
+};
+
+enum class EForestChoice : uint8
+{
+	Begin,
+	Continue,
+	NewForest,
+	Language,
+	Quit,
+};
+
 UCLASS()
 class PLANTER_API AForestWalker : public APawn
 {
@@ -260,6 +279,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
 	TArray<FString> Briefing;
 
+	/** The same pages in Chinese, shown when that is the language chosen in the menu. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Briefing")
+	TArray<FString> BriefingChinese;
+
+	// ---------- the menu ----------
+	// The game has no screen of its own for a menu: it is on the device. Before the first walk the device is lifted
+	// and shows it (begin, language, leave); "begin" goes straight on to what Yasmine says, with the device never
+	// lowered, and when her last page is turned the arm comes down and the walk has begun. During a walk Tab brings
+	// the menu back (go on, another forest, language, leave), and the forest waits while it is up.
+
+	/** The name at the top of the menu. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Menu")
+	FString MenuTitle = TEXT("PLANTER");
+
+	/** Testing aid: brings the menu up as if Tab had been pressed (once; it clears itself). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	bool bAutoMenu = false;
+
+	/** Testing aid: chooses this line of the menu as soon as one is up (-1 = leave it to the player). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	int32 AutoChoose = -1;
+
 	/** Testing aid: turns a page by itself every so many seconds (0 = never). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float AutoRead = 0.f;
@@ -365,6 +406,16 @@ private:
 	void UpdateBody(double BodyYaw, float DeltaSeconds);
 	void FeelTrees(double DeltaSeconds);
 	bool Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds);
+	void OpenMenu(EForestMenu Which);
+	void ShowMenu();
+	void CloseMenu();
+	void ChooseMenu();
+	void MenuLines(TArray<EForestChoice>& Choices) const;
+
+	EForestMenu Menu = EForestMenu::None;
+	int32 MenuIndex = 0;
+	/** The server has been asked to wait (a menu or a page is up) and has not yet been let go. */
+	bool bHoldingServer = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USceneComponent> BodyRoot;
@@ -391,7 +442,6 @@ private:
 	FQuat BraceHand = FQuat::Identity;
 	double BraceElbow = 0.0;
 
-	bool bBriefing = false;
 	bool bHeld = false;
 	double SinceTurn = 0.0;
 	double PaceNow();

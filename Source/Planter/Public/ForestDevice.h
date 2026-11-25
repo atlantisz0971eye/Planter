@@ -6,6 +6,8 @@
 //                  walker come to it. (What she sows is a call; her feelings turn on whether it is answered.)
 //   the fog        one bar: how thick the mist is where the walker stands. (There was a map of the space here once.
 //                  Knowing where the edge was took the fear out of the wood, so it went: 2026-11-24.)
+//   the menu       the game has no other screen: its menu and what the walker is told before a walk are shown here,
+//                  with the device lifted and held close (ShowMenu, Read).
 //   the two waves  one is the dial, one is whatever the door gives off. Turn the dial until they lie on each
 //                  other; then the row of marks under them shows how straight the walker is facing the door.
 //                  It gives a direction, never a distance, and the door's note changes each time it jumps.
@@ -60,6 +62,19 @@ public:
 	void TurnPage();
 
 	void StopReading() { Pages.Reset(); PageIndex = 0; }
+
+	/**
+	 * The game's menu is this device too: a short list, one line of which the hand is on. Held close like a page.
+	 * The walker decides what the lines are and what choosing one does; the device only shows them.
+	 */
+	void ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint);
+
+	void HideMenu() { MenuItems.Reset(); }
+
+	bool IsMenu() const { return MenuItems.Num() > 0; }
+
+	/** Being read from or chosen from: held up close, whatever the hand wants. */
+	bool IsHeldClose() const { return IsReading() || IsMenu(); }
 
 	/** Beyond the door there is no forest to trace and no door to hear. */
 	void SetQuiet(bool bInQuiet) { bQuiet = bInQuiet; }
@@ -278,6 +293,12 @@ private:
 	FString Felt;
 	bool bFeltCame = false;
 	double FeltAt = -1000.0;
+
+	// the menu, while there is one
+	TArray<FString> MenuItems;
+	FString MenuTitle;
+	FString MenuHint;
+	int32 MenuIndex = 0;
 
 	// what is being read
 	TArray<FString> Pages;

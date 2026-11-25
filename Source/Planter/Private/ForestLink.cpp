@@ -1,5 +1,7 @@
 #include "ForestLink.h"
 
+#include "Misc/ConfigCacheIni.h"
+
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
@@ -407,6 +409,47 @@ void UForestLink::SendReset()
 {
 	UE_LOG(LogForest, Log, TEXT("Asking for a new forest"));
 	Send(TEXT("{\"t\":\"reset\"}"));
+}
+
+namespace
+{
+	bool GForestChinese = false;
+	const TCHAR* LanguageSection = TEXT("Planter.Forest");
+}
+
+bool Forest::Chinese()
+{
+	return GForestChinese;
+}
+
+void Forest::SetChinese(bool bInChinese)
+{
+	GForestChinese = bInChinese;
+}
+
+void UForestLink::SetLanguage(const FString& InLanguage, bool bSave)
+{
+	Language = InLanguage == TEXT("zh") ? TEXT("zh") : TEXT("en");
+	Forest::SetChinese(Language == TEXT("zh"));
+	if (bSave && GConfig)
+	{
+		GConfig->SetString(LanguageSection, TEXT("Language"), *Language, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+	// Already walking: the kin changes language from her next sentence on.
+	if (bConnected && IsPlayer() && IsLive())
+	{
+		Send(FString::Printf(TEXT("{\"t\":\"config\",\"lang\":\"%s\"}"), *Language));
+	}
+	UE_LOG(LogForest, Log, TEXT("Language: %s"), *Language);
+	OnStateChanged.Broadcast();
+}
+
+void UForestLink::UseSavedLanguage(const FString& Default)
+{
+	FString Saved;
+	const bool bHave = GConfig && GConfig->GetString(LanguageSection, TEXT("Language"), Saved, GGameUserSettingsIni) && (Saved == TEXT("en") || Saved == TEXT("zh"));
+	SetLanguage(bHave ? Saved : Default, false);
 }
 
 void UForestLink::SendHold(bool bOn)

@@ -30,11 +30,18 @@ public:
 	void SendPose(double X, double Y, double H, bool bBlocked, bool bWall);
 
 	/**
-	 * The language the kin speaks and thinks in: "en" or "zh". Sent to the server each time we join as the walker
-	 * (the server's own default is zh). Empty leaves the server as it is.
+	 * The language of the whole game: "en" or "zh" (anything else is "en"). It is what the kin speaks in (sent to
+	 * the server each time we join as the walker, and at once if we already are), what every screen writes in
+	 * (Forest::Chinese()), and it is remembered for the next time the game is started.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Forest")
-	void SetLanguage(const FString& InLanguage) { Language = InLanguage; }
+	void SetLanguage(const FString& InLanguage, bool bSave = true);
+
+	/** The language chosen the last time the game was played, or Default if none was ever chosen. Call before Connect. */
+	void UseSavedLanguage(const FString& Default);
+
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	const FString& GetLanguage() const { return Language; }
 
 	/** Ask the server for a new forest. */
 	UFUNCTION(BlueprintCallable, Category = "Forest")

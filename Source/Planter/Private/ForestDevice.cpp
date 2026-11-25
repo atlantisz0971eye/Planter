@@ -42,38 +42,124 @@ namespace
 	/** What the kin is doing, in the device's few words. */
 	FString MoodWords(const FString& Mode)
 	{
-		if (Mode == TEXT("foraging")) return TEXT("YASMINE IS THINKING");
-		if (Mode == TEXT("sowing")) return TEXT("YASMINE IS PLANTING");
-		if (Mode == TEXT("rescuing")) return TEXT("YASMINE IS REACHING FOR YOU");
-		if (Mode == TEXT("breathing")) return TEXT("YASMINE HOLDS THE FOG BACK");
-		return TEXT("YASMINE IS LISTENING");
+		if (Mode == TEXT("foraging")) return Forest::Say(TEXT("YASMINE IS THINKING"), TEXT("YASMINE 在想"));
+		if (Mode == TEXT("sowing")) return Forest::Say(TEXT("YASMINE IS PLANTING"), TEXT("YASMINE 在播种"));
+		if (Mode == TEXT("rescuing")) return Forest::Say(TEXT("YASMINE IS REACHING FOR YOU"), TEXT("YASMINE 正朝你伸手"));
+		if (Mode == TEXT("breathing")) return Forest::Say(TEXT("YASMINE HOLDS THE FOG BACK"), TEXT("YASMINE 在挡着雾"));
+		return Forest::Say(TEXT("YASMINE IS LISTENING"), TEXT("YASMINE 在听"));
 	}
 
-	/** Breaks a sentence into lines of at most Letters letters, at spaces where it can. */
+	/** How much of a line a letter takes: a Chinese character (or its punctuation) is as wide as two Latin letters. */
+	int32 LetterUnits(TCHAR Letter)
+	{
+		return Letter >= 0x2E80 ? 2 : 1;
+	}
+
+	int32 TextUnits(const FString& Text)
+	{
+		int32 Units = 0;
+		for (const TCHAR Letter : Text)
+		{
+			Units += LetterUnits(Letter);
+		}
+		return Units;
+	}
+
+	/**
+	 * Breaks a sentence into lines of at most Letters units. Latin words break at spaces; Chinese breaks between any two
+	 * characters, but never so that a closing mark begins a line.
+	 */
 	void Wrap(const FString& Text, int32 Letters, TArray<FString>& Lines)
 	{
-		TArray<FString> Words;
-		Text.ParseIntoArray(Words, TEXT(" "), true);
-		FString Line;
-		for (FString& Word : Words)
+		struct FPiece
 		{
-			// A word longer than a line (or a language without spaces) is cut.
-			while (Word.Len() > Letters)
+			FString Text;
+			int32 Units = 0;
+			bool bSpaceBefore = false;
+		};
+		TArray<FPiece> Pieces;
+		const FString Closers(TEXT("，。！？、；：）」』”’…—"));
+		FString Run;
+		bool bSpace = false;
+		const auto Push = [&Pieces](const FString& Word, bool bSpaceBefore)
+		{
+			FPiece Piece;
+			Piece.Text = Word;
+			Piece.Units = TextUnits(Word);
+			Piece.bSpaceBefore = bSpaceBefore;
+			Pieces.Add(MoveTemp(Piece));
+		};
+		for (const TCHAR Letter : Text)
+		{
+			if (Letter == TEXT(' '))
+			{
+				if (!Run.IsEmpty())
+				{
+					Push(Run, bSpace);
+					Run.Reset();
+				}
+				bSpace = true;
+				continue;
+			}
+			if (LetterUnits(Letter) > 1)
+			{
+				if (!Run.IsEmpty())
+				{
+					Push(Run, bSpace);
+					Run.Reset();
+					bSpace = false;
+				}
+				int32 Found = INDEX_NONE;
+				if (Closers.FindChar(Letter, Found) && Pieces.Num() > 0)
+				{
+					Pieces.Last().Text.AppendChar(Letter);
+					Pieces.Last().Units += 2;
+				}
+				else
+				{
+					Push(FString::Chr(Letter), bSpace);
+				}
+				bSpace = false;
+				continue;
+			}
+			Run.AppendChar(Letter);
+		}
+		if (!Run.IsEmpty())
+		{
+			Push(Run, bSpace);
+		}
+
+		FString Line;
+		int32 Used = 0;
+		for (FPiece& Piece : Pieces)
+		{
+			// A single word longer than a line is cut.
+			while (Piece.Units > Letters && Piece.Text.Len() > Letters)
 			{
 				if (!Line.IsEmpty())
 				{
 					Lines.Add(Line);
 					Line.Reset();
+					Used = 0;
 				}
-				Lines.Add(Word.Left(Letters));
-				Word.RightChopInline(Letters);
+				Lines.Add(Piece.Text.Left(Letters));
+				Piece.Text.RightChopInline(Letters);
+				Piece.Units = TextUnits(Piece.Text);
 			}
-			if (Line.Len() + (Line.IsEmpty() ? 0 : 1) + Word.Len() > Letters)
+			int32 Gap = !Line.IsEmpty() && Piece.bSpaceBefore ? 1 : 0;
+			if (Used + Gap + Piece.Units > Letters && !Line.IsEmpty())
 			{
 				Lines.Add(Line);
 				Line.Reset();
+				Used = 0;
+				Gap = 0;
 			}
-			Line += (Line.IsEmpty() ? TEXT("") : TEXT(" ")) + Word;
+			if (Gap)
+			{
+				Line.AppendChar(TEXT(' '));
+			}
+			Line += Piece.Text;
+			Used += Gap + Piece.Units;
 		}
 		if (!Line.IsEmpty())
 		{
@@ -81,7 +167,6 @@ namespace
 		}
 	}
 }
-
 AForestDevice::AForestDevice()
 {
 	// The walker drives it (after its camera has moved), so it never ticks on its own.
@@ -237,7 +322,7 @@ void AForestDevice::HandleEvent(const FString& Type, const TSharedRef<FJsonObjec
 		// Each thing she sows is a call. The walker came to it, or the wait ran out: the device says which, for a moment.
 		bool bCame = false;
 		Msg->TryGetBoolField(TEXT("ok"), bCame);
-		Felt = bCame ? TEXT("YASMINE FELT YOU COME") : TEXT("YASMINE WAITED. YOU DID NOT COME");
+		Felt = bCame ? Forest::Say(TEXT("YASMINE FELT YOU COME"), TEXT("YASMINE 感觉到你来了")) : Forest::Say(TEXT("YASMINE WAITED. YOU DID NOT COME"), TEXT("YASMINE 等过了。你没有来"));
 		bFeltCame = bCame;
 		FeltAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 		Flash = FMath::Max(Flash, bCame ? 0.8 : 0.35);
@@ -301,6 +386,14 @@ void AForestDevice::Read(const FString& Title, const TArray<FString>& InPages)
 	Flash = 1.0;
 }
 
+void AForestDevice::ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint)
+{
+	MenuTitle = Title;
+	MenuItems = Items;
+	MenuIndex = Items.Num() > 0 ? FMath::Clamp(Selected, 0, Items.Num() - 1) : 0;
+	MenuHint = Hint;
+}
+
 void AForestDevice::TurnPage()
 {
 	if (!IsReading() || !GetWorld())
@@ -362,7 +455,7 @@ void AForestDevice::Drive(bool bRaise, double Notches, float DeltaSeconds)
 	const double Now = GetWorld()->GetTimeSeconds();
 
 	// The arm.
-	const bool bReading = IsReading();
+	const bool bReading = IsHeldClose();
 	Raise = FMath::FInterpTo(Raise, bRaise || bReading ? 1.0 : 0.0, static_cast<double>(DeltaSeconds), static_cast<double>(bReading ? RaiseSpeed * 0.45f : RaiseSpeed));
 	Close = FMath::FInterpTo(Close, bReading ? 1.0 : 0.0, static_cast<double>(DeltaSeconds), 3.5);
 	const double Up = TubeEase(Raise);
@@ -457,6 +550,32 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 
 	const FLinearColor Dim = Phosphor * 0.16f;
 
+	// ---------- a list to choose from: the game's menu is this device ----------
+	if (IsMenu())
+	{
+		Words(MenuTitle, 256.0, 92.0, 1.7, Phosphor * 0.85f);
+		Line(At(150.0, 124.0), At(362.0, 124.0), 1.0, Dim * 2.f);
+		const double Pitch = 50.0;
+		const double Scale = WordScale * 1.5;
+		double Y = 262.0 - (MenuItems.Num() - 1) * Pitch * 0.5;
+		for (int32 I = 0; I < MenuItems.Num(); ++I)
+		{
+			const bool bChosen = I == MenuIndex;
+			Words(MenuItems[I], 256.0, Y, Scale, bChosen ? Phosphor : Phosphor * 0.3f);
+			if (bChosen && Font)
+			{
+				// a mark each side of the one the hand is on
+				const double Half = Canvas->K2_TextSize(Font, MenuItems[I], FVector2D(Scale * Unit, Scale * Unit)).X / Unit * 0.5 + 16.0;
+				const double Blink = 0.6 + 0.4 * FMath::Sin(Now * 5.0);
+				Line(At(256.0 - Half - 10.0, Y), At(256.0 - Half, Y), 4.0, Amber * static_cast<float>(Blink));
+				Line(At(256.0 + Half, Y), At(256.0 + Half + 10.0, Y), 4.0, Amber * static_cast<float>(Blink));
+			}
+			Y += Pitch;
+		}
+		Words(MenuHint, 256.0, 452.0, 0.8, Phosphor * 0.4f);
+		return;
+	}
+
 	// ---------- a page to be read: nothing else is on the tube ----------
 	if (IsReading() && Pages.IsValidIndex(PageIndex))
 	{
@@ -482,7 +601,8 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		}
 		const double Pitch = 19.5 * ReadScale;
 		double Y = 258.0 - (Lines.Num() - 1) * Pitch * 0.5;
-		int32 Left = Typed;
+		// (Once the whole page has been typed, all of it shows: lines broken where there was no space to count.)
+		int32 Left = Typed >= Page.Len() ? MAX_int32 / 2 : Typed;
 		for (const FString& Whole : Lines)
 		{
 			if (Left <= 0)
@@ -506,7 +626,7 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		Words(FString::Printf(TEXT("%d / %d"), PageIndex + 1, Pages.Num()), 256.0, 436.0, 1.0, Phosphor * 0.45f);
 		if (Typed >= Page.Len() && FMath::Fmod(Now * 1.6, 1.0) < 0.62)
 		{
-			Words(TEXT("CLICK"), 256.0, 466.0, 1.1, Amber);
+			Words(Forest::Say(TEXT("CLICK"), TEXT("点击")), 256.0, 466.0, 1.1, Amber);
 		}
 		return;
 	}
@@ -541,7 +661,7 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		const FVector2D Scale(WordScale * ReadScale * Unit, WordScale * ReadScale * Unit);
 		const double Pitch = 19.5 * ReadScale;
 		double Y = 190.0 - (Lines.Num() - 1) * Pitch * 0.5;
-		int32 Left = Typed - Skipped;
+		int32 Left = Typed >= Saying.Len() ? MAX_int32 / 2 : Typed - Skipped;
 		for (const FString& Whole : Lines)
 		{
 			if (Left <= 0)
@@ -571,7 +691,7 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 			const double X = 256.0 + (I - (Cells - 1) * 0.5) * 11.0;
 			Line(At(X, 328.0), At(X, 346.0), 6.0, I < Lit ? Full : Dim);
 		}
-		Words(TEXT("FOG"), 256.0, 362.0, 0.7, Phosphor * 0.45f);
+		Words(Forest::Say(TEXT("FOG"), TEXT("雾")), 256.0, 362.0, 0.7, Phosphor * 0.45f);
 	}
 	// ---------- the two waves ----------
 	const double Mid = 410.0;
@@ -608,6 +728,6 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 	}
 	if (Tuned > 0.8 && Pull > 0.05)
 	{
-		Words(TEXT("HELD"), 256.0, 478.0, 0.75, Amber);
+		Words(Forest::Say(TEXT("HELD"), TEXT("对上了")), 256.0, 478.0, 0.75, Amber);
 	}
 }

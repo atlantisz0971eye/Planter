@@ -71,7 +71,8 @@ void APlanterGameMode::BeginPlay()
 
 	if (UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr)
 	{
-		Link->SetLanguage(Language);
+		// The language chosen in the menu last time, if there was a last time.
+		Link->UseSavedLanguage(Language);
 		Link->Connect(Url);
 	}
 }

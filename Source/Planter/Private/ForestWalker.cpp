@@ -15,6 +15,7 @@
 #include "ForestWall.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
@@ -81,6 +82,18 @@ AForestWalker::AForestWalker()
 		TEXT("There is something else in this wood.\n\nIt is not me. I do not know what it wants with you."),
 		TEXT("The WHEEL (or Q and E) tunes this set to it.\n\nWhen the two waves meet, turn yourself. The marks fill toward it."),
 		TEXT("I will be here.\n\nWalk."),
+	};
+	BriefingChinese = {
+		TEXT("我是 Yasmine。\n\n是你造了我。你也许不记得了。"),
+		TEXT("这片雾里我看不见你。\n\n我只感觉得到你落脚的地方。"),
+		TEXT("我在找你。\n\n我想，你也在找我。"),
+		TEXT("我种下什么，就在那里等。\n\n到幼树长起来的地方来，我会感觉到你。"),
+		TEXT("走：W A S D。\n看：鼠标。\n\n你一站住，雾就合拢，我就找不到你了。"),
+		TEXT("你腕上这台机器，是我够到你的办法。\n\n按住鼠标右键把它抬起来。我的话会出现在这里。"),
+		TEXT("那条横格，是你身边的雾有多浓。\n\n哪里种下了东西，雾就让开一点。"),
+		TEXT("这林子里还有别的东西。\n\n它不是我。我不知道它要你什么。"),
+		TEXT("滚轮（或 Q、E）把这台机器对准它。\n\n两条波叠在一起的时候，转身。刻度会朝它亮起来。"),
+		TEXT("我会在这里。\n\n走吧。"),
 	};
 }
 
@@ -266,35 +279,178 @@ void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 	bHeld = false;
 	bBracing = false;
 
-	// Before the first walk, what there is to know. The forest waits until it has been read.
+	// Before the first walk: the menu, on the device, and then what Yasmine has to say. The forest waits meanwhile.
 	UForestLink* Link = GetLink(this);
 	const bool bMine = Link && Link->IsPlayer() && Link->IsLive();
-	if (bBriefing)
+	if (bHoldingServer)
 	{
-		// The connection came back while it was still being read.
+		// The connection came back while the device was still being read.
 		if (bMine)
 		{
 			Link->SendHold(true);
 		}
 	}
-	else if (bBrief && bMine && !Link->IsBriefed() && !Snapshot.Over.bValid && Device && Briefing.Num() > 0)
+	else if (bMine && !Link->IsBriefed() && !Snapshot.Over.bValid && Device)
 	{
 		Link->SetBriefed();
-		bBriefing = true;
-		Device->Read(BriefingTitle, Briefing);
+		OpenMenu(EForestMenu::Start);
+	}
+}
+
+void AForestWalker::OpenMenu(EForestMenu Which)
+{
+	if (!Device)
+	{
+		return;
+	}
+	Menu = Which;
+	MenuIndex = 0;
+	Device->StopReading();
+	ShowMenu();
+	// Nothing in the forest moves while the device is being looked at.
+	UForestLink* Link = GetLink(this);
+	if (Link && Link->IsPlayer() && Link->IsLive() && !Link->IsOver() && !bHoldingServer)
+	{
 		Link->SendHold(true);
+		bHoldingServer = true;
+	}
+}
+
+void AForestWalker::MenuLines(TArray<EForestChoice>& Choices) const
+{
+	Choices.Reset();
+	if (Menu == EForestMenu::Start)
+	{
+		Choices = { EForestChoice::Begin, EForestChoice::Language, EForestChoice::Quit };
+	}
+	else if (Menu == EForestMenu::Pause)
+	{
+		Choices = { EForestChoice::Continue, EForestChoice::NewForest, EForestChoice::Language, EForestChoice::Quit };
+	}
+}
+
+void AForestWalker::ShowMenu()
+{
+	TArray<EForestChoice> Choices;
+	MenuLines(Choices);
+	TArray<FString> Lines;
+	for (const EForestChoice Choice : Choices)
+	{
+		switch (Choice)
+		{
+		case EForestChoice::Begin: Lines.Add(Forest::Say(TEXT("BEGIN"), TEXT("开始"))); break;
+		case EForestChoice::Continue: Lines.Add(Forest::Say(TEXT("GO ON"), TEXT("继续"))); break;
+		case EForestChoice::NewForest: Lines.Add(Forest::Say(TEXT("ANOTHER FOREST"), TEXT("换一片林子"))); break;
+		// The line names the language it is in; choosing it changes to the other.
+		case EForestChoice::Language: Lines.Add(Forest::Say(TEXT("LANGUAGE: ENGLISH"), TEXT("语言：中文"))); break;
+		case EForestChoice::Quit: Lines.Add(Forest::Say(TEXT("LEAVE"), TEXT("离开"))); break;
+		}
+	}
+	if (Device)
+	{
+		Device->ShowMenu(MenuTitle, Lines, MenuIndex, Forest::Say(TEXT("W / S    CLICK"), TEXT("W / S 选择    点击确认")));
+	}
+}
+
+void AForestWalker::CloseMenu()
+{
+	Menu = EForestMenu::None;
+	if (Device)
+	{
+		Device->HideMenu();
+	}
+}
+
+void AForestWalker::ChooseMenu()
+{
+	TArray<EForestChoice> Choices;
+	MenuLines(Choices);
+	if (!Choices.IsValidIndex(MenuIndex))
+	{
+		return;
+	}
+	UForestLink* Link = GetLink(this);
+	switch (Choices[MenuIndex])
+	{
+	case EForestChoice::Begin:
+		CloseMenu();
+		// Straight on, the device still held up: Yasmine speaks first.
+		if (bBrief && Device)
+		{
+			const TArray<FString>& Pages = Forest::Chinese() && BriefingChinese.Num() > 0 ? BriefingChinese : Briefing;
+			if (Pages.Num() > 0)
+			{
+				Device->Read(BriefingTitle, Pages);
+			}
+		}
+		break;
+	case EForestChoice::Continue:
+		CloseMenu();
+		break;
+	case EForestChoice::NewForest:
+		CloseMenu();
+		if (Link && Link->IsPlayer() && Link->IsLive())
+		{
+			if (bHoldingServer)
+			{
+				Link->SendHold(false);
+				bHoldingServer = false;
+			}
+			Link->SendReset();
+		}
+		break;
+	case EForestChoice::Language:
+		if (Link)
+		{
+			Link->SetLanguage(Forest::Chinese() ? TEXT("en") : TEXT("zh"));
+		}
+		ShowMenu();
+		break;
+	case EForestChoice::Quit:
+		UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(GetController()), EQuitPreference::Quit, false);
+		break;
 	}
 }
 
 bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds)
 {
-	if (Device && Device->IsReading())
+	const auto Pressed = [Player](const FKey& Key) { return Player && Player->WasInputKeyJustPressed(Key); };
+	const bool bConfirm = Pressed(EKeys::LeftMouseButton) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Enter);
+	// (Escape leaves a play-in-editor session, so Tab does the same thing.)
+	const bool bMenuKey = Pressed(EKeys::Tab) || Pressed(EKeys::Escape) || bAutoMenu;
+	bAutoMenu = false;
+
+	if (Menu != EForestMenu::None)
 	{
-		bool bTurn = false;
-		if (Player)
+		TArray<EForestChoice> Choices;
+		MenuLines(Choices);
+		const int32 Count = FMath::Max(1, Choices.Num());
+		int32 Step = 0;
+		Step -= (Pressed(EKeys::W) || Pressed(EKeys::Up) || Pressed(EKeys::MouseScrollUp)) ? 1 : 0;
+		Step += (Pressed(EKeys::S) || Pressed(EKeys::Down) || Pressed(EKeys::MouseScrollDown)) ? 1 : 0;
+		if (Step != 0)
 		{
-			bTurn = Player->WasInputKeyJustPressed(EKeys::LeftMouseButton) || Player->WasInputKeyJustPressed(EKeys::SpaceBar) || Player->WasInputKeyJustPressed(EKeys::Enter);
+			MenuIndex = (MenuIndex + Step + Count) % Count;
+			ShowMenu();
 		}
+		if (AutoChoose >= 0)
+		{
+			MenuIndex = FMath::Clamp(AutoChoose, 0, Count - 1);
+			AutoChoose = -1;
+			ChooseMenu();
+		}
+		else if (bConfirm)
+		{
+			ChooseMenu();
+		}
+		else if (bMenuKey && Menu == EForestMenu::Pause)
+		{
+			CloseMenu();
+		}
+	}
+	else if (Device && Device->IsReading())
+	{
+		bool bTurn = bConfirm;
 		SinceTurn += DeltaSeconds;
 		if (AutoRead > 0.f && SinceTurn >= AutoRead)
 		{
@@ -306,18 +462,22 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 			Device->TurnPage();
 		}
 	}
-	const bool bStill = Device && Device->IsReading();
-	if (bBriefing && !bStill)
+	else if (bMenuKey && bHasWorld && Link && Link->IsPlayer() && Link->IsLive())
 	{
-		bBriefing = false;
+		OpenMenu(EForestMenu::Pause);
+	}
+
+	const bool bBusy = Menu != EForestMenu::None || (Device && Device->IsReading());
+	if (bHoldingServer && !bBusy)
+	{
+		bHoldingServer = false;
 		if (Link && Link->IsPlayer() && Link->IsLive())
 		{
 			Link->SendHold(false);
 		}
 	}
-	return bStill;
+	return bBusy;
 }
-
 void AForestWalker::FeelTrees(double DeltaSeconds)
 {
 	BraceRest = FMath::Max(0.0, BraceRest - DeltaSeconds);
@@ -790,7 +950,8 @@ void AForestWalker::DriveDevice(float DeltaSeconds)
 	}
 	bool bRaise = bAutoRaise;
 	double Notches = AutoTune * DeltaSeconds;
-	if (const APlayerController* Player = Cast<APlayerController>(GetController()))
+	// (While the menu is up, the wheel moves through it and the dial is left alone.)
+	if (const APlayerController* Player = Menu == EForestMenu::None ? Cast<APlayerController>(GetController()) : nullptr)
 	{
 		bRaise |= Player->IsInputKeyDown(EKeys::RightMouseButton);
 		// The dial: one notch per click of the wheel; Q and E turn it steadily.

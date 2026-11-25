@@ -403,7 +403,13 @@ void AForestEnding::Speak()
 	int32 Rows = 0;
 	for (const FString& Line : Words)
 	{
-		const int32 Need = Line.Len() / 16 + 2;
+		// (a Chinese character is as wide as two letters)
+		int32 Wide = 0;
+		for (const TCHAR Letter : Line)
+		{
+			Wide += Letter >= 0x2E80 ? 2 : 1;
+		}
+		const int32 Need = Wide / 16 + 2;
 		if (!Page.IsEmpty() && Rows + Need > 9)
 		{
 			Pages.Add(Page);

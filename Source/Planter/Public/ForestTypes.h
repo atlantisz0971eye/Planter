@@ -173,3 +173,15 @@ struct FForestSnapshot
 	/** species id -> hue (0..1) */
 	TMap<int32, float> SpeciesHue;
 };
+
+// ---------- words ----------
+// The game is shown in English or in Chinese. Which, is the link's to keep and to save (UForestLink::SetLanguage);
+// everything that writes words on a screen asks here, at the moment it writes them.
+namespace Forest
+{
+	PLANTER_API bool Chinese();
+	PLANTER_API void SetChinese(bool bInChinese);
+
+	/** One of two strings, by the language being shown. */
+	inline const TCHAR* Say(const TCHAR* English, const TCHAR* InChinese) { return Chinese() ? InChinese : English; }
+}
