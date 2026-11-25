@@ -729,6 +729,22 @@ void AForestSound::LoadClips()
 			const FString Path = Folder / FString::Printf(TEXT("%s_%d.wav"), Stem, I);
 			if (ReadWav(Path, Samples, Rate))
 			{
+				// Lighter on their feet: the low thump of each recorded step is taken out (twice over a simple
+				// high-pass), and the level it cost is not given back.
+				if (StepThinHz > 0.f)
+				{
+					const float Keep = 1.f / (1.f + UE_TWO_PI * StepThinHz / Rate);
+					for (int32 Pass = 0; Pass < 2; ++Pass)
+					{
+						float Before = 0.f, Out = 0.f;
+						for (float& Sample : Samples)
+						{
+							Out = Keep * (Out + Sample - Before);
+							Before = Sample;
+							Sample = Out;
+						}
+					}
+				}
 				Into.Add(Mixer->AddClip(MoveTemp(Samples), Rate));
 			}
 			else
@@ -809,7 +825,7 @@ void AForestSound::Step(double Amount)
 		return;
 	}
 	const float Side = (LastHalfStep & 1) ? 0.14f : -0.14f;
-	const float Pitch = FMath::FRandRange(0.9f, 1.12f);
+	const float Pitch = FMath::FRandRange(0.96f, 1.2f);
 	const float Loud = StepLoudness * static_cast<float>(FMath::Lerp(0.45, 1.0, Amount)) * FMath::FRandRange(0.8f, 1.f);
 	const float Water = Walker->GetWade();
 	if (Walker->IsInRoom())

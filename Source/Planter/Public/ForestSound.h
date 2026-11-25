@@ -215,8 +215,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest", meta = (ClampMin = 0, ClampMax = 1.5))
 	float Volume = 0.8f;
 
+	/** (0.3 was "a bit too heavy" to the author's ear, 2026-11-25: quieter now, and the thump taken out, see StepThinHz.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0))
-	float StepLoudness = 0.3f;
+	float StepLoudness = 0.2f;
+
+	/**
+	 * Footsteps lose what they have below this many Hz when they are read in: the recordings have a thump near
+	 * 50 Hz that made every step land like a boot. 0 leaves them as recorded. Read at begin play.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0))
+	float StepThinHz = 230.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Body", meta = (ClampMin = 0))
 	float ClothLoudness = 0.12f;
