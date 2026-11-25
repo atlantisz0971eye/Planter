@@ -11,6 +11,7 @@
 #include "ForestDoor.h"
 #include "ForestGround.h"
 #include "ForestLink.h"
+#include "ForestOptions.h"
 #include "ForestSound.h"
 #include "ForestTrees.h"
 #include "ForestWall.h"
@@ -109,9 +110,9 @@ void AForestWalker::BeginPlay()
 	Lens.bOverride_VignetteIntensity = true;
 	Lens.VignetteIntensity = 0.45f;
 	Lens.bOverride_SceneFringeIntensity = true;
-	Lens.SceneFringeIntensity = 2.5f;
+	Lens.SceneFringeIntensity = LensFringe;
 	Lens.bOverride_FilmGrainIntensity = true;
-	Lens.FilmGrainIntensity = 0.5f;
+	Lens.FilmGrainIntensity = LensGrain;
 	Lens.bOverride_BloomIntensity = true;
 	Lens.BloomIntensity = 1.1f;
 	Lens.bOverride_MotionBlurAmount = true;
@@ -184,6 +185,14 @@ void AForestWalker::BeginPlay()
 	{
 		Link->OnSnapshot.AddUObject(this, &AForestWalker::HandleSnapshot);
 		Link->OnPlayer.AddUObject(this, &AForestWalker::HandlePlayer);
+		// News of the language model redraws the page that shows it.
+		ModelHandle = Link->OnModel.AddWeakLambda(this, [this]()
+		{
+			if (Menu == EForestMenu::Voice || Menu == EForestMenu::Services || Menu == EForestMenu::Models)
+			{
+				ShowMenu();
+			}
+		});
 	}
 	SyncActor();
 }
@@ -194,6 +203,7 @@ void AForestWalker::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Link->OnSnapshot.RemoveAll(this);
 		Link->OnPlayer.RemoveAll(this);
+		Link->OnModel.Remove(ModelHandle);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -298,122 +308,6 @@ void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 	}
 }
 
-void AForestWalker::OpenMenu(EForestMenu Which)
-{
-	if (!Device)
-	{
-		return;
-	}
-	Menu = Which;
-	MenuIndex = 0;
-	Device->StopReading();
-	ShowMenu();
-	// Nothing in the forest moves while the device is being looked at.
-	UForestLink* Link = GetLink(this);
-	if (Link && Link->IsPlayer() && Link->IsLive() && !Link->IsOver() && !bHoldingServer)
-	{
-		Link->SendHold(true);
-		bHoldingServer = true;
-	}
-}
-
-void AForestWalker::MenuLines(TArray<EForestChoice>& Choices) const
-{
-	Choices.Reset();
-	if (Menu == EForestMenu::Start)
-	{
-		Choices = { EForestChoice::Begin, EForestChoice::Language, EForestChoice::Quit };
-	}
-	else if (Menu == EForestMenu::Pause)
-	{
-		Choices = { EForestChoice::Continue, EForestChoice::NewForest, EForestChoice::Language, EForestChoice::Quit };
-	}
-}
-
-void AForestWalker::ShowMenu()
-{
-	TArray<EForestChoice> Choices;
-	MenuLines(Choices);
-	TArray<FString> Lines;
-	for (const EForestChoice Choice : Choices)
-	{
-		switch (Choice)
-		{
-		case EForestChoice::Begin: Lines.Add(Forest::Say(TEXT("BEGIN"), TEXT("开始"))); break;
-		case EForestChoice::Continue: Lines.Add(Forest::Say(TEXT("GO ON"), TEXT("继续"))); break;
-		case EForestChoice::NewForest: Lines.Add(Forest::Say(TEXT("ANOTHER FOREST"), TEXT("换一片林子"))); break;
-		// The line names the language it is in; choosing it changes to the other.
-		case EForestChoice::Language: Lines.Add(Forest::Say(TEXT("LANGUAGE: ENGLISH"), TEXT("语言：中文"))); break;
-		case EForestChoice::Quit: Lines.Add(Forest::Say(TEXT("LEAVE"), TEXT("离开"))); break;
-		}
-	}
-	if (Device)
-	{
-		Device->ShowMenu(MenuTitle, Lines, MenuIndex, Forest::Say(TEXT("W / S    CLICK"), TEXT("W / S 选择    点击确认")));
-	}
-}
-
-void AForestWalker::CloseMenu()
-{
-	Menu = EForestMenu::None;
-	if (Device)
-	{
-		Device->HideMenu();
-	}
-}
-
-void AForestWalker::ChooseMenu()
-{
-	TArray<EForestChoice> Choices;
-	MenuLines(Choices);
-	if (!Choices.IsValidIndex(MenuIndex))
-	{
-		return;
-	}
-	UForestLink* Link = GetLink(this);
-	AForestSound::Cue(this, EForestCue::MenuChoose);
-	switch (Choices[MenuIndex])
-	{
-	case EForestChoice::Begin:
-		CloseMenu();
-		// Straight on, the device still held up: Yasmine speaks first.
-		if (bBrief && Device)
-		{
-			const TArray<FString>& Pages = Forest::Chinese() && BriefingChinese.Num() > 0 ? BriefingChinese : Briefing;
-			if (Pages.Num() > 0)
-			{
-				Device->Read(BriefingTitle, Pages);
-			}
-		}
-		break;
-	case EForestChoice::Continue:
-		CloseMenu();
-		break;
-	case EForestChoice::NewForest:
-		CloseMenu();
-		if (Link && Link->IsPlayer() && Link->IsLive())
-		{
-			if (bHoldingServer)
-			{
-				Link->SendHold(false);
-				bHoldingServer = false;
-			}
-			Link->SendReset();
-		}
-		break;
-	case EForestChoice::Language:
-		if (Link)
-		{
-			Link->SetLanguage(Forest::Chinese() ? TEXT("en") : TEXT("zh"));
-		}
-		ShowMenu();
-		break;
-	case EForestChoice::Quit:
-		UKismetSystemLibrary::QuitGame(this, Cast<APlayerController>(GetController()), EQuitPreference::Quit, false);
-		break;
-	}
-}
-
 bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds)
 {
 	const auto Pressed = [Player](const FKey& Key) { return Player && Player->WasInputKeyJustPressed(Key); };
@@ -424,17 +318,30 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 
 	if (Menu != EForestMenu::None)
 	{
-		TArray<EForestChoice> Choices;
-		MenuLines(Choices);
-		const int32 Count = FMath::Max(1, Choices.Num());
+		const int32 Count = FMath::Max(1, MenuNow.Num());
 		int32 Step = 0;
 		Step -= (Pressed(EKeys::W) || Pressed(EKeys::Up) || Pressed(EKeys::MouseScrollUp)) ? 1 : 0;
 		Step += (Pressed(EKeys::S) || Pressed(EKeys::Down) || Pressed(EKeys::MouseScrollDown)) ? 1 : 0;
+		if (AutoPoint >= 0)
+		{
+			Step = FMath::Clamp(AutoPoint, 0, Count - 1) - MenuIndex;
+			AutoPoint = -1;
+		}
 		if (Step != 0)
 		{
 			MenuIndex = (MenuIndex + Step + Count) % Count;
+			MenuSaid.Reset();
 			ShowMenu();
 			AForestSound::Cue(this, EForestCue::MenuMove);
+		}
+		// Left and right change the value on the line the hand is on.
+		int32 Way = AutoNudge;
+		AutoNudge = 0;
+		Way -= (Pressed(EKeys::A) || Pressed(EKeys::Left)) ? 1 : 0;
+		Way += (Pressed(EKeys::D) || Pressed(EKeys::Right)) ? 1 : 0;
+		if (Way != 0)
+		{
+			TurnMenu(Way);
 		}
 		if (AutoChoose >= 0)
 		{
@@ -446,9 +353,9 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 		{
 			ChooseMenu();
 		}
-		else if (bMenuKey && Menu == EForestMenu::Pause)
+		else if (bMenuKey)
 		{
-			CloseMenu();
+			BackMenu();
 		}
 	}
 	else if (Device && Device->IsReading())
@@ -548,20 +455,32 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 	// One step is half a turn of the phase; a stride (two steps) is StrideCells long.
 	StepPhase = FMath::Fmod(StepPhase + Walked / FMath::Max(0.1f, StrideCells) * UE_DOUBLE_TWO_PI, UE_DOUBLE_TWO_PI * 64.0);
 
+	// What the player has set for themselves (the device's settings pages): how much the camera moves about, how
+	// wide the lens is, and whether it has its grain and fringing.
+	const FForestOptions& Set = Forest::Options();
+	const double Unsteady = Unsteadiness * Set.Shake;
+	const double Bob = BobScale * Set.Shake;
+	if (!FMath::IsNearlyEqual(Camera->FieldOfView, Set.View, 0.01f))
+	{
+		Camera->SetFieldOfView(Set.View);
+	}
+	Camera->PostProcessSettings.SceneFringeIntensity = Set.bLens ? LensFringe : 0.f;
+	Camera->PostProcessSettings.FilmGrainIntensity = Set.bLens ? LensGrain : 0.f;
+
 	const double Time = GetWorld()->GetTimeSeconds();
 	const double Swing = FMath::Sin(StepPhase) * StepAmount;              // left, right
 	const double Thump = -FMath::Abs(FMath::Sin(StepPhase)) * StepAmount; // down on every footfall
 	const double Breath = FMath::Sin(Time * 1.5);
 
 	// Never quite still: breathing, a hand-held drift, and a tremor while held fast.
-	double Yaw = CameraYaw + FMath::PerlinNoise1D(static_cast<float>(Time * 0.55)) * 0.7 * Unsteadiness;
+	double Yaw = CameraYaw + FMath::PerlinNoise1D(static_cast<float>(Time * 0.55)) * 0.7 * Unsteady;
 	double Pitch = CameraPitch + MountPitch
-		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.47 + 31.0)) * 0.6 * Unsteadiness
-		+ Breath * 0.22 * Unsteadiness
-		+ FMath::Cos(StepPhase * 2.0) * 0.55 * StepAmount * BobScale;
-	double Roll = Swing * 1.4 * BobScale
+		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.47 + 31.0)) * 0.6 * Unsteady
+		+ Breath * 0.22 * Unsteady
+		+ FMath::Cos(StepPhase * 2.0) * 0.55 * StepAmount * Bob;
+	double Roll = Swing * 1.4 * Bob
 		+ FMath::Clamp(-CameraYawSpeed * 0.012, -3.0, 3.0)
-		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.4 + 77.0)) * 0.5 * Unsteadiness;
+		+ FMath::PerlinNoise1D(static_cast<float>(Time * 0.4 + 77.0)) * 0.5 * Unsteady;
 	if (bStuck)
 	{
 		Yaw += FMath::PerlinNoise1D(static_cast<float>(Time * 11.0)) * 0.5;
@@ -572,15 +491,17 @@ void AForestWalker::UpdateCamera(float DeltaSeconds)
 	const double Along = 1.0 - Trip;
 	const double Lurch = Trip > 0.0 ? FMath::Sin(Along * UE_DOUBLE_PI) * FMath::Sqrt(FMath::Max(0.0, 1.0 - Along)) * 1.3 : 0.0;
 	LurchNow = Lurch;
-	Pitch -= 11.0 * Lurch;
-	Roll += TripSide * 6.0 * Lurch;
+	// (a stumble still shows with the shake turned right down, only less)
+	const double Thrown = FMath::Lerp(0.35, 1.0, static_cast<double>(Set.Shake));
+	Pitch -= 11.0 * Lurch * Thrown;
+	Roll += TripSide * 6.0 * Lurch * Thrown;
 
 	const FRotator CameraRotation(FMath::Clamp(Pitch, -85.0, 85.0), Yaw, Roll);
 	const FVector Sideways = FRotationMatrix(FRotator(0.0, CameraYaw, 0.0)).GetUnitAxis(EAxis::Y);
 	// Wading, every step is heavier.
 	const FVector Location = GetActorLocation()
-		+ FVector(0.0, 0.0, CameraHeight + Thump * 4.5 * BobScale * (1.0 + 0.7 * Wade) + Breath * 0.5 * Unsteadiness - 10.0 * Lurch)
-		+ Sideways * (Swing * 2.4 * BobScale * (1.0 + 0.4 * Wade));
+		+ FVector(0.0, 0.0, CameraHeight + Thump * 4.5 * Bob * (1.0 + 0.7 * Wade) + Breath * 0.5 * Unsteady - 10.0 * Lurch)
+		+ Sideways * (Swing * 2.4 * Bob * (1.0 + 0.4 * Wade));
 	Camera->SetWorldLocationAndRotation(Location, CameraRotation);
 
 	// In thin mist the beam shows as a shaft. In thick mist the same lamp would throw back a solid white ball
@@ -848,7 +769,7 @@ void AForestWalker::UpdateWarp(float DeltaSeconds)
 
 		const double Cells = FVector::Dist2D(Heart, Eye) / Forest::CellSize;
 		const double Near = 1.0 - FMath::Clamp((Cells - WarpNearCells) / FMath::Max(0.1f, WarpFarCells - WarpNearCells), 0.0, 1.0);
-		Wanted = FMath::Pow(Near, static_cast<double>(WarpCurve)) * Pull * WarpStrength;
+		Wanted = FMath::Pow(Near, static_cast<double>(WarpCurve)) * Pull * WarpStrength * Forest::Options().Bend;
 
 		double Aspect = 16.0 / 9.0;
 		if (const APlayerController* Player = Cast<APlayerController>(GetController()))
@@ -1023,7 +944,8 @@ void AForestWalker::Look(APlayerController* Player, float DeltaSeconds)
 	float MouseY = 0.f;
 	Player->GetInputMouseDelta(MouseX, MouseY);
 
-	float Turn = MouseX * MouseSensitivity + AutoTurn * DeltaSeconds;
+	const float MouseSpeed = MouseSensitivity * Forest::Options().Mouse;
+	float Turn = MouseX * MouseSpeed + AutoTurn * DeltaSeconds;
 	if (Player->IsInputKeyDown(EKeys::Right))
 	{
 		Turn += KeyTurnSpeed * DeltaSeconds;
@@ -1035,7 +957,7 @@ void AForestWalker::Look(APlayerController* Player, float DeltaSeconds)
 
 	FRotator View = Player->GetControlRotation();
 	View.Yaw = FRotator::NormalizeAxis(View.Yaw + Turn);
-	View.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + MouseY * MouseSensitivity, -80.0, 80.0);
+	View.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + MouseY * MouseSpeed, -80.0, 80.0);
 	View.Roll = 0.0;
 	Player->SetControlRotation(View);
 }

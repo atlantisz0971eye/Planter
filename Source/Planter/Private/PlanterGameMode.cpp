@@ -65,14 +65,24 @@ void APlanterGameMode::BeginPlay()
 	}
 
 	FString Url = ServerUrl;
+	bool bGiven = false;
 	if (const FString FromConsole = CVarForestUrl.GetValueOnGameThread(); !FromConsole.IsEmpty())
 	{
 		Url = FromConsole;
+		bGiven = true;
 	}
-	FParse::Value(FCommandLine::Get(), TEXT("ForestUrl="), Url);
+	bGiven |= FParse::Value(FCommandLine::Get(), TEXT("ForestUrl="), Url);
 
 	if (UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr)
 	{
+		// Outside the editor, and told of no server to use: the one that came with the game, if one did.
+		if (!bGiven && !GIsEditor)
+		{
+			if (const FString Own = Link->StartOwnServer(); !Own.IsEmpty())
+			{
+				Url = Own;
+			}
+		}
 		// The language chosen in the menu last time, if there was a last time.
 		Link->UseSavedLanguage(Language);
 		Link->Connect(Url);

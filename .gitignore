@@ -38,6 +38,10 @@ compile_commands.json
 Packaged/
 Releases/
 
+# The mind server as staged beside the game for trying it unpackaged (Tools/package.ps1 -ServerOnly):
+# a copy of ../forest and of the Node runtime
+/Server/
+
 # OS
 Thumbs.db
 Desktop.ini

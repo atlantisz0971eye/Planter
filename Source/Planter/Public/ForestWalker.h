@@ -29,15 +29,23 @@ enum class EForestMenu : uint8
 	Start,
 	/** Called up during a walk (Tab, or Escape outside the editor). */
 	Pause,
+	/** Reached from either: the settings, and their pages. */
+	Settings,
+	Picture,
+	Lens,
+	Sound,
+	/** The language model Yasmine speaks through: the player's own service, model and key. */
+	Voice,
+	Services,
+	Models,
 };
 
-enum class EForestChoice : uint8
+/** One line of the menu: what it says, what a click on it does, and what left / right does to it (a value). */
+struct FForestMenuLine
 {
-	Begin,
-	Continue,
-	NewForest,
-	Language,
-	Quit,
+	FString Text;
+	TFunction<void()> Choose;
+	TFunction<void(int32)> Turn;
 };
 
 UCLASS()
@@ -301,6 +309,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	int32 AutoChoose = -1;
 
+	/** Testing aid: turns the value on the line the hand is on, this many steps (once; it clears itself). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	int32 AutoNudge = 0;
+
+	/** Testing aid: moves the hand to this line without choosing it (-1 = leave it). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	int32 AutoPoint = -1;
+
+	/** Testing aid: what "paste" takes instead of the clipboard, when this is not empty. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	FString PasteInstead;
+
+	/** The lens's colour fringing and grain, when the player has not turned them off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	float LensFringe = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Camera")
+	float LensGrain = 0.5f;
+
 	/** Testing aid: turns a page by itself every so many seconds (0 = never). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
 	float AutoRead = 0.f;
@@ -410,14 +437,33 @@ private:
 	void UpdateBody(double BodyYaw, float DeltaSeconds);
 	void FeelTrees(double DeltaSeconds);
 	bool Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds);
+	// The menu (ForestWalkerMenu.cpp).
 	void OpenMenu(EForestMenu Which);
 	void ShowMenu();
 	void CloseMenu();
 	void ChooseMenu();
-	void MenuLines(TArray<EForestChoice>& Choices) const;
+	/** Go to another page, to come back from. */
+	void GoMenu(EForestMenu Which);
+	/** Back to the page this one was reached from; out of the menu if it is where a walk was paused. */
+	void BackMenu();
+	void TurnMenu(int32 Way);
+	/** The lines of the page that is up, its title and the note under them. */
+	void BuildMenu(FString& Title, FString& Note);
+	void BuildPicture();
+	void BuildVoice(FString& Note);
+	void LeavePage(EForestMenu Page);
+	FString Pasted() const;
 
 	EForestMenu Menu = EForestMenu::None;
 	int32 MenuIndex = 0;
+	TArray<FForestMenuLine> MenuNow;
+	/** The pages gone through to get here, and which line the hand was on in each. */
+	TArray<TPair<EForestMenu, int32>> MenuTrail;
+	/** Something to say under the lines for a moment (what a paste did), until the hand moves. */
+	FString MenuSaid;
+	/** The window or the resolution was changed on the picture page and has not been put into effect yet. */
+	bool bPictureChanged = false;
+	FDelegateHandle ModelHandle;
 	/** The server has been asked to wait (a menu or a page is up) and has not yet been let go. */
 	bool bHoldingServer = false;
 

@@ -17,7 +17,11 @@ public class Planter : ModuleRules
 			// The rope between the keeper's hand and the door (ForestDoor.cpp)
 			"CableComponent",
 			// The mixer that makes every sound the game has (ForestSound.cpp)
-			"AudioMixer" });
+			"AudioMixer",
+			// Finding a free port for the mind server that comes with the game (ForestLink.cpp)
+			"Sockets",
+			// Pasting a key from the clipboard (ForestWalker.cpp, the menu)
+			"ApplicationCore" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

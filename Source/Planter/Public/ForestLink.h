@@ -11,6 +11,34 @@
 class IWebSocket;
 class FJsonObject;
 
+/** What the server says about the language model Yasmine speaks through. The key itself never comes back. */
+struct FForestModel
+{
+	/** False until the server has said anything about it. */
+	bool bKnown = false;
+	FString Provider;
+	FString Name;
+	FString BaseUrl;
+	FString Model;
+	bool bHasKey = false;
+	/** This service needs no key (a model on this machine). */
+	bool bKeyless = false;
+	bool bWanted = true;
+	/** A model is really in use (it has what it needs and has not been turned off). */
+	bool bOn = false;
+	/** Every service there is to choose from: id, name. */
+	TArray<TPair<FString, FString>> Providers;
+};
+
+/** How asking the model one small question went. */
+enum class EForestModelTest : uint8
+{
+	None,
+	Asking,
+	Answered,
+	Failed,
+};
+
 UCLASS()
 class PLANTER_API UForestLink : public UGameInstanceSubsystem
 {
@@ -52,6 +80,43 @@ public:
 	 * Only the walker is listened to. Letting go of a walk that had not begun starts it afresh, clocks at zero.
 	 */
 	void SendHold(bool bOn);
+
+	// ---------- the mind server that comes with the game ----------
+
+	/**
+	 * Starts the server that ships beside the game (<project>/Server: a Node runtime and the forest folder), on a
+	 * port of its own, hidden, to end when the game does. Returns the address to connect to, or nothing if no
+	 * server came with this build (then the game connects to one started by hand, as in development).
+	 */
+	FString StartOwnServer();
+
+	// ---------- the language model: the player's own service, model and key ----------
+	// Chosen on the device (AForestWalker's menu). Kept in <saved>/Model.json on this machine, in the open, with one
+	// entry per service so that going back to a service does not ask for its key again; sent to the server each
+	// time we join as the walker. The server keeps the key in memory only and never sends it back.
+
+	const FForestModel& GetModel() const { return Model; }
+	/** The last four characters of the key kept here for the service in use, or nothing. */
+	FString GetKeyTail() const;
+	void ChooseService(const FString& Id);
+	void SetModelName(const FString& Name);
+	/** Only for the "custom" and "local" services. */
+	void SetModelAddress(const FString& Address);
+	/** False if the text does not look like a key (empty, several lines, spaces, far too long). */
+	bool SetModelKey(const FString& Key);
+	void ForgetModelKey();
+	void SetModelOn(bool bOn);
+	/** Ask the model one small question. The outcome arrives in GetModelTest() / GetModelNote(), with OnModel. */
+	void TestModel();
+	/** Ask the service which models this key can use. They arrive in GetModelNames(), with OnModel. */
+	void ListModels();
+	EForestModelTest GetModelTest() const { return ModelTest; }
+	/** What went wrong with the last test or list, in the server's words. */
+	const FString& GetModelNote() const { return ModelNote; }
+	const TArray<FString>& GetModelNames() const { return ModelNames; }
+	bool IsListingModels() const { return bListing; }
+	/** Anything about the model changed, or an answer to TestModel / ListModels came. */
+	TMulticastDelegate<void()> OnModel;
 
 	/** The walker has been told how the game is played, once since the game was started. */
 	bool IsBriefed() const { return bBriefed; }
@@ -108,6 +173,27 @@ private:
 	void ScheduleReconnect();
 	void Dispatch(const FString& Text);
 	void Send(const FString& Text);
+	void LoadModel();
+	void SaveModel() const;
+	/** Tell the server which service, model and key to use (all that is kept here), with one thing more to do. */
+	void SendModel(const TCHAR* Also = nullptr);
+	void HandleModel(const TSharedRef<FJsonObject>& Msg);
+
+	FProcHandle OwnServer;
+	FString OwnUrl;
+
+	FForestModel Model;
+	/** What is kept on this machine: the service in use ("" = none chosen here; the server's own is left alone), */
+	/** and for each service its model, its key and (custom, local) its address. */
+	FString KeptService;
+	bool bKeptOn = true;
+	struct FKept { FString Model; FString Key; FString Address; };
+	TMap<FString, FKept> Kept;
+	bool bModelLoaded = false;
+	EForestModelTest ModelTest = EForestModelTest::None;
+	FString ModelNote;
+	TArray<FString> ModelNames;
+	bool bListing = false;
 
 	TSharedPtr<IWebSocket> Socket;
 	/** Bumped on every Open(), so callbacks from an abandoned socket are ignored. */

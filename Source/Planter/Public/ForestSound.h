@@ -109,6 +109,8 @@ public:
 	/** 0..1: the space has closed. Everything but breath goes. */
 	std::atomic<float> Gone{ 0.f };
 	std::atomic<float> Master{ 0.8f };
+	/** How loud each part of the mix is, 0..1 (ForestBus): the player's own settings. */
+	std::atomic<float> PartGain[ForestBus::Count] = { 1.f, 1.f, 1.f };
 
 	/** Yasmine's sowings, while she waits at them: loudness 0..1, where (-1..1), and pitch. */
 	static constexpr int32 MaxCalls = 4;

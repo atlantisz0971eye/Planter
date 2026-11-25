@@ -386,8 +386,9 @@ void AForestDevice::Read(const FString& Title, const TArray<FString>& InPages)
 	Flash = 1.0;
 }
 
-void AForestDevice::ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint)
+void AForestDevice::ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint, const FString& Under)
 {
+	MenuNote = Under;
 	MenuTitle = Title;
 	MenuItems = Items;
 	MenuIndex = Items.Num() > 0 ? FMath::Clamp(Selected, 0, Items.Num() - 1) : 0;
@@ -556,12 +557,29 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 	{
 		Words(MenuTitle, 256.0, 92.0, 1.7, Phosphor * 0.85f);
 		Line(At(150.0, 124.0), At(362.0, 124.0), 1.0, Dim * 2.f);
-		const double Pitch = 50.0;
-		const double Scale = WordScale * 1.5;
-		double Y = 262.0 - (MenuItems.Num() - 1) * Pitch * 0.5;
-		for (int32 I = 0; I < MenuItems.Num(); ++I)
+		// As many lines as the tube has room for; a longer list scrolls, keeping the hand's line near the middle.
+		// (one fewer when there is a note to be read under them)
+		const int32 Room = MenuNote.IsEmpty() ? 6 : 5;
+		const int32 Count = MenuItems.Num();
+		const int32 Shown = FMath::Min(Count, Room);
+		const int32 First = Count > Room ? FMath::Clamp(MenuIndex - Room / 2, 0, Count - Room) : 0;
+		const double Pitch = Count > 4 ? 44.0 : 50.0;
+		const double Full = WordScale * (Count > 4 ? 1.35 : 1.5);
+		double Y = (MenuNote.IsEmpty() ? 262.0 : 240.0) - (Shown - 1) * Pitch * 0.5;
+		for (int32 I = First; I < First + Shown; ++I)
 		{
 			const bool bChosen = I == MenuIndex;
+			// The tube is round: a line has less room the further it is from the middle, and is written smaller to fit.
+			const double Across = 2.0 * FMath::Sqrt(FMath::Max(1.0, FMath::Square(232.0) - FMath::Square(Y - 256.0))) - 64.0;
+			double Scale = Full;
+			if (Font)
+			{
+				const double Wide = Canvas->K2_TextSize(Font, MenuItems[I], FVector2D(Scale * Unit, Scale * Unit)).X / Unit;
+				if (Wide > Across)
+				{
+					Scale *= Across / Wide;
+				}
+			}
 			Words(MenuItems[I], 256.0, Y, Scale, bChosen ? Phosphor : Phosphor * 0.3f);
 			if (bChosen && Font)
 			{
@@ -572,6 +590,25 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 				Line(At(256.0 + Half, Y), At(256.0 + Half + 10.0, Y), 4.0, Amber * static_cast<float>(Blink));
 			}
 			Y += Pitch;
+		}
+		// More above or below than is shown.
+		if (First > 0)
+		{
+			Words(TEXT("^"), 256.0, 142.0, 0.9, Phosphor * 0.5f);
+		}
+		if (First + Shown < Count)
+		{
+			Words(TEXT("v"), 256.0, MenuNote.IsEmpty() ? 404.0 : 358.0, 0.8, Phosphor * 0.5f);
+		}
+		if (!MenuNote.IsEmpty())
+		{
+			double Scale = 1.25;
+			if (Font)
+			{
+				const double Wide = Canvas->K2_TextSize(Font, MenuNote, FVector2D(Scale * Unit, Scale * Unit)).X / Unit;
+				Scale *= FMath::Min(1.0, 340.0 / FMath::Max(1.0, Wide));
+			}
+			Words(MenuNote, 256.0, 402.0, Scale, Amber * 0.9f);
 		}
 		Words(MenuHint, 256.0, 452.0, 0.8, Phosphor * 0.4f);
 		return;

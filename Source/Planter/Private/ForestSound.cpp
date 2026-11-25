@@ -1,5 +1,6 @@
 #include "ForestSound.h"
 
+#include "ForestOptions.h"
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -406,6 +407,11 @@ int32 UForestMixer::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 	const float DoorPitch = DoorHz.load();
 	const float BreathsASecond = FMath::Clamp(BreathRate.load(), 0.1f, 2.f);
 	const float Loud = FMath::Clamp(Master.load(), 0.f, 1.5f);
+	float PartLoud[ForestBus::Count];
+	for (int32 I = 0; I < ForestBus::Count; ++I)
+	{
+		PartLoud[I] = FMath::Clamp(PartGain[I].load(), 0.f, 1.f);
+	}
 	float WantCall[MaxCalls], WantCallPan[MaxCalls], CallPitch[MaxCalls];
 	for (int32 I = 0; I < MaxCalls; ++I)
 	{
@@ -637,7 +643,9 @@ int32 UForestMixer::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 		float Out[2];
 		for (int32 Channel = 0; Channel < 2; ++Channel)
 		{
-			float Sample = Bus[ForestBus::Body][Channel] + Bus[ForestBus::World][Channel] + Bus[ForestBus::Device][Channel] + Air;
+			// (each part as loud as the player has set it; what has no direction goes with the wood)
+			float Sample = Bus[ForestBus::Body][Channel] * PartLoud[ForestBus::Body] + (Bus[ForestBus::World][Channel] + Air) * PartLoud[ForestBus::World]
+				+ Bus[ForestBus::Device][Channel] * PartLoud[ForestBus::Device];
 			Sample = MicHigh[Channel].Run(Sample);
 			Sample = MicLow[Channel].Run(Sample);
 			Out[Channel] = Sample;
@@ -686,7 +694,13 @@ void AForestSound::BeginPlay()
 	Super::BeginPlay();
 
 	LoadClips();
-	Mixer->Master.store(Volume);
+	{
+		const FForestOptions& Set = Forest::Options();
+		Mixer->Master.store(Volume * Set.Volume);
+		Mixer->PartGain[ForestBus::Body].store(Set.Body);
+		Mixer->PartGain[ForestBus::World].store(Set.Wood);
+		Mixer->PartGain[ForestBus::Device].store(Set.Device);
+	}
 	Mixer->Start();
 
 	if (UForestLink* Link = SoundLink(this))
@@ -1142,7 +1156,13 @@ void AForestSound::Tick(float DeltaSeconds)
 			break;
 		}
 	}
-	Mixer->Master.store(Volume);
+	{
+		const FForestOptions& Set = Forest::Options();
+		Mixer->Master.store(Volume * Set.Volume);
+		Mixer->PartGain[ForestBus::Body].store(Set.Body);
+		Mixer->PartGain[ForestBus::World].store(Set.Wood);
+		Mixer->PartGain[ForestBus::Device].store(Set.Device);
+	}
 
 	// ---- for measuring
 	if (RecordSeconds > 0.f && !bRecording)

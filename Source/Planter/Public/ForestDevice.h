@@ -66,8 +66,10 @@ public:
 	/**
 	 * The game's menu is this device too: a short list, one line of which the hand is on. Held close like a page.
 	 * The walker decides what the lines are and what choosing one does; the device only shows them.
+	 * A list longer than the tube is tall scrolls with the hand; a line too long for it is written smaller. Under is
+	 * a line under the list (what a setting is doing, what went wrong).
 	 */
-	void ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint);
+	void ShowMenu(const FString& Title, const TArray<FString>& Items, int32 Selected, const FString& Hint, const FString& Under = FString());
 
 	void HideMenu() { MenuItems.Reset(); }
 
@@ -303,6 +305,7 @@ private:
 	TArray<FString> MenuItems;
 	FString MenuTitle;
 	FString MenuHint;
+	FString MenuNote;
 	int32 MenuIndex = 0;
 
 	// what is being read

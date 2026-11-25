@@ -5,8 +5,17 @@
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
+#include "HAL/PlatformProcess.h"
+#include "IPAddress.h"
 #include "IWebSocket.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "Serialization/JsonWriter.h"
+#include "SocketSubsystem.h"
+#include "Sockets.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "TimerManager.h"
@@ -264,6 +273,12 @@ namespace
 void UForestLink::Deinitialize()
 {
 	Disconnect();
+	if (OwnServer.IsValid())
+	{
+		// (It would go by itself within a couple of seconds of the game going: it watches for that.)
+		FPlatformProcess::TerminateProc(OwnServer);
+		FPlatformProcess::CloseProc(OwnServer);
+	}
 	Super::Deinitialize();
 }
 
@@ -452,6 +467,324 @@ void UForestLink::UseSavedLanguage(const FString& Default)
 	SetLanguage(bHave ? Saved : Default, false);
 }
 
+// ---------- the mind server that comes with the game ----------
+
+FString UForestLink::StartOwnServer()
+{
+	if (!OwnUrl.IsEmpty() && OwnServer.IsValid() && FPlatformProcess::IsProcRunning(OwnServer))
+	{
+		return OwnUrl;
+	}
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Server"));
+#if PLATFORM_WINDOWS
+	const FString Node = Folder / TEXT("node.exe");
+#else
+	const FString Node = Folder / TEXT("node");
+#endif
+	const FString Forest = Folder / TEXT("forest");
+	const FString Script = Forest / TEXT("server.js");
+	if (!FPaths::FileExists(Node) || !FPaths::FileExists(Script))
+	{
+		return FString();
+	}
+
+	// A port nobody is using: ask the system for one, then give it up to the server.
+	int32 Port = 0;
+	if (ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM))
+	{
+		if (FSocket* Probe = Sockets->CreateSocket(NAME_Stream, TEXT("ForestPort"), false))
+		{
+			const TSharedRef<FInternetAddr> Address = Sockets->CreateInternetAddr();
+			bool bValid = false;
+			Address->SetIp(TEXT("127.0.0.1"), bValid);
+			Address->SetPort(0);
+			if (bValid && Probe->Bind(*Address))
+			{
+				Port = Probe->GetPortNo();
+			}
+			Probe->Close();
+			Sockets->DestroySocket(Probe);
+		}
+	}
+	if (Port <= 0)
+	{
+		Port = 20000 + static_cast<int32>(FPlatformProcess::GetCurrentProcessId() % 30000);
+	}
+
+	// Walks are not recorded on a player's machine unless asked for (-ForestRecord: into <saved>/Forest/recordings).
+	FString Keep = TEXT("--no-record");
+	if (FParse::Param(FCommandLine::Get(), TEXT("ForestRecord")))
+	{
+		Keep = FString::Printf(TEXT("--data \"%s\""), *FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Forest")));
+	}
+	const FString Arguments = FString::Printf(TEXT("\"%s\" --port %d --parent %u %s"), *Script, Port, FPlatformProcess::GetCurrentProcessId(), *Keep);
+	OwnServer = FPlatformProcess::CreateProc(*Node, *Arguments, false, true, true, nullptr, 0, *Forest, nullptr);
+	if (!OwnServer.IsValid())
+	{
+		UE_LOG(LogForest, Error, TEXT("The mind server that came with the game would not start (%s)"), *Node);
+		return FString();
+	}
+	OwnUrl = FString::Printf(TEXT("ws://127.0.0.1:%d/ws?role=player"), Port);
+	UE_LOG(LogForest, Log, TEXT("Started the game's own mind server on port %d"), Port);
+	return OwnUrl;
+}
+
+// ---------- the language model ----------
+
+namespace
+{
+	FString ModelFile()
+	{
+		return FPaths::ProjectSavedDir() / TEXT("Model.json");
+	}
+}
+
+void UForestLink::LoadModel()
+{
+	if (bModelLoaded)
+	{
+		return;
+	}
+	bModelLoaded = true;
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	if (!FFileHelper::LoadFileToString(Text, *ModelFile()) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid())
+	{
+		return;
+	}
+	KeptService = Str(Root, TEXT("service"));
+	bKeptOn = Flag(Root, TEXT("on"), true);
+	const TSharedPtr<FJsonObject> Services = Child(Root, TEXT("services"));
+	if (Services.IsValid())
+	{
+		for (const auto& Pair : Services->Values)
+		{
+			const TSharedPtr<FJsonObject>* One = nullptr;
+			if (Pair.Value.IsValid() && Pair.Value->TryGetObject(One) && One)
+			{
+				FKept& Entry = Kept.Add(FString(Pair.Key));
+				Entry.Model = Str(*One, TEXT("model"));
+				Entry.Key = Str(*One, TEXT("key"));
+				Entry.Address = Str(*One, TEXT("address"));
+			}
+		}
+	}
+}
+
+void UForestLink::SaveModel() const
+{
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("service"), KeptService);
+	Root->SetBoolField(TEXT("on"), bKeptOn);
+	const TSharedRef<FJsonObject> Services = MakeShared<FJsonObject>();
+	for (const TPair<FString, FKept>& Pair : Kept)
+	{
+		const TSharedRef<FJsonObject> One = MakeShared<FJsonObject>();
+		One->SetStringField(TEXT("model"), Pair.Value.Model);
+		One->SetStringField(TEXT("key"), Pair.Value.Key);
+		One->SetStringField(TEXT("address"), Pair.Value.Address);
+		Services->SetObjectField(Pair.Key, One);
+	}
+	Root->SetObjectField(TEXT("services"), Services);
+	FString Text;
+	FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
+	FFileHelper::SaveStringToFile(Text, *ModelFile(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
+
+void UForestLink::SendModel(const TCHAR* Also)
+{
+	LoadModel();
+	if (!bConnected || !IsPlayer() || !IsLive())
+	{
+		return;
+	}
+	const TSharedRef<FJsonObject> Msg = MakeShared<FJsonObject>();
+	Msg->SetStringField(TEXT("t"), TEXT("llm"));
+	// Nothing chosen on this machine: whatever the server was started with is left as it is, and only asked about.
+	if (!KeptService.IsEmpty())
+	{
+		Msg->SetStringField(TEXT("provider"), KeptService);
+		Msg->SetBoolField(TEXT("on"), bKeptOn);
+		if (const FKept* Entry = Kept.Find(KeptService))
+		{
+			if (!Entry->Address.IsEmpty())
+			{
+				Msg->SetStringField(TEXT("baseUrl"), Entry->Address);
+			}
+			if (!Entry->Model.IsEmpty())
+			{
+				Msg->SetStringField(TEXT("model"), Entry->Model);
+			}
+			if (!Entry->Key.IsEmpty())
+			{
+				Msg->SetStringField(TEXT("apiKey"), Entry->Key);
+			}
+		}
+	}
+	if (Also)
+	{
+		Msg->SetBoolField(Also, true);
+	}
+	FString Text;
+	FJsonSerializer::Serialize(Msg, TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text));
+	Send(Text); // (never logged: it may carry the key)
+}
+
+void UForestLink::HandleModel(const TSharedRef<FJsonObject>& Msg)
+{
+	const TSharedPtr<FJsonObject> Obj = Msg;
+	Model.bKnown = true;
+	Model.Provider = Str(Obj, TEXT("provider"));
+	Model.Name = Str(Obj, TEXT("name"));
+	Model.BaseUrl = Str(Obj, TEXT("baseUrl"));
+	Model.Model = Str(Obj, TEXT("model"));
+	Model.bHasKey = Flag(Obj, TEXT("hasKey"));
+	Model.bKeyless = Flag(Obj, TEXT("keyless"));
+	Model.bWanted = Flag(Obj, TEXT("wanted"), true);
+	Model.bOn = Flag(Obj, TEXT("on"));
+	Model.Providers.Reset();
+	for (const TSharedPtr<FJsonValue>& Value : List(Obj, TEXT("providers")))
+	{
+		const TSharedPtr<FJsonObject>* One = nullptr;
+		if (Value.IsValid() && Value->TryGetObject(One) && One)
+		{
+			Model.Providers.Emplace(Str(*One, TEXT("id")), Str(*One, TEXT("name")));
+		}
+	}
+	if (const TSharedPtr<FJsonObject> Test = Child(Obj, TEXT("test")); Test.IsValid())
+	{
+		const bool bOk = Flag(Test, TEXT("ok"));
+		ModelTest = bOk ? EForestModelTest::Answered : EForestModelTest::Failed;
+		ModelNote = bOk ? FString::Printf(TEXT("%.1f s"), Num(Test, TEXT("ms")) / 1000.0) : Str(Test, TEXT("error"));
+		UE_LOG(LogForest, Log, TEXT("Model test: %s %s"), bOk ? TEXT("answered") : TEXT("failed"), *ModelNote);
+	}
+	if (Obj->HasField(TEXT("models")))
+	{
+		bListing = false;
+		ModelNames.Reset();
+		for (const TSharedPtr<FJsonValue>& Value : List(Obj, TEXT("models")))
+		{
+			if (Value.IsValid())
+			{
+				ModelNames.Add(Value->AsString());
+			}
+		}
+		ModelNote = Str(Obj, TEXT("listError"));
+	}
+	UE_LOG(LogForest, Log, TEXT("Model: %s, %s, key %s, %s"), *Model.Provider, Model.Model.IsEmpty() ? TEXT("(no model named)") : *Model.Model,
+		Model.bHasKey ? TEXT("held") : Model.bKeyless ? TEXT("not needed") : TEXT("none"), Model.bOn ? TEXT("in use") : TEXT("not in use"));
+	OnModel.Broadcast();
+}
+
+FString UForestLink::GetKeyTail() const
+{
+	const FKept* Entry = Kept.Find(KeptService.IsEmpty() ? Model.Provider : KeptService);
+	return Entry && Entry->Key.Len() >= 8 ? Entry->Key.Right(4) : FString();
+}
+
+void UForestLink::ChooseService(const FString& Id)
+{
+	LoadModel();
+	KeptService = Id;
+	Kept.FindOrAdd(Id);
+	ModelTest = EForestModelTest::None;
+	ModelNote.Reset();
+	ModelNames.Reset();
+	SaveModel();
+	SendModel();
+}
+
+void UForestLink::SetModelName(const FString& Name)
+{
+	LoadModel();
+	if (KeptService.IsEmpty())
+	{
+		KeptService = Model.Provider;
+	}
+	Kept.FindOrAdd(KeptService).Model = Name.TrimStartAndEnd().Left(120);
+	ModelTest = EForestModelTest::None;
+	SaveModel();
+	SendModel();
+}
+
+void UForestLink::SetModelAddress(const FString& Address)
+{
+	LoadModel();
+	if (KeptService.IsEmpty())
+	{
+		KeptService = Model.Provider;
+	}
+	Kept.FindOrAdd(KeptService).Address = Address.TrimStartAndEnd().Left(300);
+	ModelTest = EForestModelTest::None;
+	SaveModel();
+	SendModel();
+}
+
+bool UForestLink::SetModelKey(const FString& Key)
+{
+	LoadModel();
+	const FString Clean = Key.TrimStartAndEnd();
+	if (Clean.Len() < 8 || Clean.Len() > 400 || Clean.Contains(TEXT(" ")) || Clean.Contains(TEXT("\n")) || Clean.Contains(TEXT("\r")) || Clean.Contains(TEXT("\t")))
+	{
+		return false;
+	}
+	if (KeptService.IsEmpty())
+	{
+		KeptService = Model.Provider;
+	}
+	Kept.FindOrAdd(KeptService).Key = Clean;
+	ModelTest = EForestModelTest::None;
+	SaveModel();
+	SendModel();
+	return true;
+}
+
+void UForestLink::ForgetModelKey()
+{
+	LoadModel();
+	if (KeptService.IsEmpty())
+	{
+		KeptService = Model.Provider;
+	}
+	Kept.FindOrAdd(KeptService).Key.Reset();
+	ModelTest = EForestModelTest::None;
+	SaveModel();
+	// An empty key is sent as such, so the server forgets its copy too.
+	if (bConnected && IsPlayer() && IsLive())
+	{
+		Send(FString::Printf(TEXT("{\"t\":\"llm\",\"provider\":\"%s\",\"apiKey\":\"\"}"), *KeptService));
+	}
+}
+
+void UForestLink::SetModelOn(bool bOn)
+{
+	LoadModel();
+	if (KeptService.IsEmpty())
+	{
+		KeptService = Model.Provider;
+	}
+	bKeptOn = bOn;
+	SaveModel();
+	SendModel();
+}
+
+void UForestLink::TestModel()
+{
+	ModelTest = EForestModelTest::Asking;
+	ModelNote.Reset();
+	SendModel(TEXT("test"));
+	OnModel.Broadcast();
+}
+
+void UForestLink::ListModels()
+{
+	bListing = true;
+	ModelNames.Reset();
+	ModelNote.Reset();
+	SendModel(TEXT("list"));
+	OnModel.Broadcast();
+}
+
 void UForestLink::SendHold(bool bOn)
 {
 	UE_LOG(LogForest, Log, TEXT("%s"), bOn ? TEXT("Asking the forest to wait") : TEXT("Letting the forest go on"));
@@ -529,7 +862,16 @@ void UForestLink::Dispatch(const FString& Text)
 		{
 			Send(FString::Printf(TEXT("{\"t\":\"config\",\"lang\":\"%s\"}"), *Language));
 		}
+		if (IsPlayer() && IsLive())
+		{
+			// The player's own model and key, if they have chosen one here; either way the server says what it has.
+			SendModel();
+		}
 		OnStateChanged.Broadcast();
+	}
+	else if (Type == TEXT("llm"))
+	{
+		HandleModel(Msg.ToSharedRef());
 	}
 	else if (Type == TEXT("snapshot"))
 	{
