@@ -6,11 +6,17 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\package.ps1 -ServerOnly     only puts the server beside the project
 #                                                                             (E:\Planter\Planter\Server), for trying
 #                                                                             it with UnrealEditor.exe ... -game
+#   powershell -ExecutionPolicy Bypass -File Tools\package.ps1 -Zip            the whole thing, then one zip to send
+#   powershell -ExecutionPolicy Bypass -File Tools\package.ps1 -ZipOnly        only zips the package that is there
+#                                                                             (Packaged\Planter-Windows-<date>.zip, with
+#                                                                             Tools\friends\README.txt put at its top)
 #
 # What goes into the server folder is a list of names, not "everything but": the forest's .env (the developer's own
 # key) and its recordings must never leave this machine.
 param(
   [switch]$ServerOnly,
+  [switch]$Zip,
+  [switch]$ZipOnly,
   [string]$Engine = 'E:\Unreal_Engine\UE_5.8',
   [string]$Forest = (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'forest'),
   [string]$Node = 'C:\Program Files\nodejs\node.exe',
@@ -41,7 +47,32 @@ function Copy-Server([string]$To) {
   '{0}: {1:N0} MB' -f $To, ((Get-ChildItem $To -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
 }
 
+# One zip of the package, to send to someone: everything under a single folder named Planter, with the read-me for
+# whoever receives it at the top. Nothing of the player's own may be in it (settings and a pasted key live under
+# %LOCALAPPDATA%\Planter, not here, but a Saved folder beside the game would mean something wrote into the package).
+function New-PlayerZip([string]$From) {
+  if (-not (Test-Path (Join-Path $From 'Planter.exe'))) { throw "there is no package at $From" }
+  $bad = Get-ChildItem $From -Recurse -Force | Where-Object { $_.Name -like '.env*' -or $_.Extension -eq '.jsonl' -or $_.Name -eq 'Model.json' -or ($_.PSIsContainer -and $_.Name -eq 'Saved') }
+  if ($bad) { throw "refusing to go on: $($bad.FullName -join ', ') must not be shipped" }
+  # (as Notepad on any Windows reads it: with a byte order mark and CRLF line ends)
+  $words = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'friends\README.txt'), [Text.Encoding]::UTF8) -replace "`r?`n", "`r`n"
+  [IO.File]::WriteAllText((Join-Path $From 'README.txt'), $words, (New-Object Text.UTF8Encoding $true))
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  $to = Join-Path (Split-Path $From) ('Planter-Windows-{0}.zip' -f (Get-Date -Format 'yyyy-MM-dd'))
+  if (Test-Path $to) { Remove-Item $to -Force -Confirm:$false }
+  $zip = [IO.Compression.ZipFile]::Open($to, 'Create')
+  try {
+    foreach ($file in Get-ChildItem $From -Recurse -Force -File) {
+      if ($file.Name -like 'Manifest_*.txt') { continue }
+      $name = 'Planter/' + $file.FullName.Substring($From.Length + 1).Replace('\', '/')
+      [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $name, [IO.Compression.CompressionLevel]::Optimal)
+    }
+  } finally { $zip.Dispose() }
+  '{0}: {1:N0} MB' -f $to, ((Get-Item $to).Length / 1MB)
+}
+
 if ($ServerOnly) { Copy-Server (Join-Path $Project 'Server'); return }
+if ($ZipOnly) { New-PlayerZip (Join-Path $Out 'Windows'); return }
 
 if (Get-Process UnrealEditor -ErrorAction SilentlyContinue) { throw 'close the Unreal editor first' }
 & "$Engine\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun "-project=$Project\Planter.uproject" -noP4 -platform=Win64 -clientconfig=Shipping `
@@ -53,3 +84,4 @@ if (-not (Test-Path $Game)) { throw "expected the packaged project folder at $Ga
 Copy-Item (Join-Path $Project 'Audio') (Join-Path $Game 'Audio') -Recurse -Force
 Copy-Server (Join-Path $Game 'Server')
 '{0}: {1:N0} MB in all' -f (Join-Path $Out 'Windows'), ((Get-ChildItem (Join-Path $Out 'Windows') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+if ($Zip) { New-PlayerZip (Join-Path $Out 'Windows') }
