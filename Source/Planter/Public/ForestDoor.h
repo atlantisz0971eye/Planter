@@ -4,6 +4,7 @@
 // The opening is a hole, not a picture: what shows in it depends only on which way one is looking, so the frame
 // can swing and the world beyond it stays where it is, and coming nearer shows more of it round the edges.
 // The fog covers it like everything else. It is found by feel: the walker's picture bends toward it.
+// (In thick fog three things let it be seen at all, none of them from far or for long: see "in thick fog" below.)
 //
 // The server decides everything: where it is (x, y is the ground under the opening), how far it has appeared (m),
 // and when it jumps. This actor only shows it:
@@ -155,6 +156,79 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Look", meta = (ClampMin = 0))
 	float LightIntensity = 2.5f;
 
+	// ---------- in thick fog ----------
+	// When the space has closed in, the fog lets one see three or four cells, and the door stands further off than
+	// that: it was walked into without ever being seen (a filmed walk, 2026-11-25). It must still not be a beacon.
+	// So it shows in three ways, each only for a moment or only from near:
+	//   it arrives (first showing, or a jump): the fog where it now stands lights up once, without a sound
+	//   5 to 9 cells: the mask alone comes through the fog, a pale face with nothing under it
+	//   nearer: the fog draws back from it (AForestWall), and the mist behind the door glows, so door and keeper
+	//           stand dark against it
+
+	/** A plane, 100 cm, facing +Z. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	TSoftObjectPtr<UStaticMesh> GlowMesh;
+
+	/** Additive, unlit, not covered by the fog: a soft disc. Parameters "Color" (vector) and "Strength" (scalar). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	TSoftObjectPtr<UMaterialInterface> GlowMaterial;
+
+	/** Translucent, unlit, not covered by the fog. Parameters "Color" (vector) and "Opacity" (scalar). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	TSoftObjectPtr<UMaterialInterface> ThroughFogMaterial;
+
+	/**
+	 * The glow in the mist behind the door, at its middle. (The fog's own colour is about 0.04. At 0.09 and a
+	 * radius of 270 it was a round lamp hung behind the door; it should be mist with light in it.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float HaloBrightness = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FLinearColor HaloColor = FLinearColor(1.f, 0.72f, 0.3f);
+
+	/** Its radius, cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 10))
+	float HaloRadius = 340.f;
+
+	/** All of the glow from X cells in, none of it beyond Y. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FVector2D HaloCells = FVector2D(6.0, 9.5);
+
+	/** How bright the mask is where it comes through the fog (times MaskColor). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FaceBrightness = 0.07f;
+
+	/**
+	 * The face is all there from X cells in, and not at all beyond Y. It is seen from a little further than the
+	 * glow (HaloCells), so that for a few steps there is only a face. At nine cells it is five pixels across.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FVector2D FaceFarCells = FVector2D(9.0, 11.5);
+
+	/** Nearer than Y it gives way to the keeper itself, standing in the cleared air; it is gone inside X. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FVector2D FaceNearCells = FVector2D(3.0, 5.0);
+
+	/** The flash where it arrives, at its brightest. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float FlashBrightness = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FLinearColor FlashColor = FLinearColor(1.f, 0.86f, 0.58f);
+
+	/** Its radius, cm: a patch of fog, not a point. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 10))
+	float FlashRadius = 800.f;
+
+	/** The flash is whole to anyone within X cells and cannot be seen from beyond Y. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FVector2D FlashCells = FVector2D(12.0, 34.0);
+
+	/** For trying the flash: set, and it flashes once where it stands. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	bool bFlashNow = false;
+
 	// ---------- appearing ----------
 
 	/** Below this m the pair is only glimpsed; from here up it stands there. (The server lets it be entered at 0.5.) */
@@ -230,7 +304,27 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Forest")
 	TObjectPtr<UPointLightComponent> SkyLight;
 
+	/** The keeper's mesh again, with only the mask drawn, and that not covered by the fog. */
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UStaticMeshComponent> Face;
+
+	/** The glow in the mist behind the door. */
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UStaticMeshComponent> Halo;
+
+	/** The flash of an arrival. */
+	UPROPERTY(VisibleAnywhere, Category = "Forest")
+	TObjectPtr<UStaticMeshComponent> Flare;
+
 private:
+	/** Door, keeper, rope and light, on or off together (a glimpse). The flash is not part of this. */
+	void SetShown(bool bShown);
+	/** What comes through the fog: the face and the glow, by how far off the viewer is. */
+	void Veil(double Cells, double Present, double Now);
+	/** The flash, by how long ago it arrived. */
+	void Flash(double Cells, double Now);
+	/** How much of something this far off the fog hides, 0..1. */
+	double Covered(double Cells);
 	void HandleSnapshot(const FForestSnapshot& Snapshot);
 	void HandleDoor(const FForestDoor& InDoor);
 	void Dress();
@@ -246,6 +340,19 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> MaskMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FaceMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> HaloMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FlareMID;
+
+	TWeakObjectPtr<class AForestWall> Edge;
+	/** When it last arrived somewhere (world seconds); long ago if never. */
+	double FlashStart = -1000.0;
 
 	FVector Target = FVector::ZeroVector;
 	double Manifest = 0.0;

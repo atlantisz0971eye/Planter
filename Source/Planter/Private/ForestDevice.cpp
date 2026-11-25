@@ -487,7 +487,8 @@ void AForestDevice::Drive(bool bRaise, double Notches, float DeltaSeconds)
 	}
 	if (Edge.IsValid())
 	{
-		const double SightCells = 3000.0 / FMath::Max(0.01, static_cast<double>(Edge->GetFogDensity())) / Forest::CellSize;
+		// The space's own fog, not the air the door clears round itself: this bar is not a way to find the door.
+		const double SightCells = Edge->GetRuleSightCells();
 		const double Thick = 1.0 - FMath::Clamp(SightCells / FMath::Max(1.0, static_cast<double>(Edge->FogMaxSightCells)), 0.0, 1.0);
 		Fog = FMath::FInterpTo(Fog, Thick, static_cast<double>(DeltaSeconds), 2.0);
 	}

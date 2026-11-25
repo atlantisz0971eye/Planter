@@ -42,6 +42,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Forest")
 	float GetFogDensity() const { return static_cast<float>(ShownDensity); }
 
+	/**
+	 * How far the space alone lets one see, in cells: the fog's one rule, before the door clears the air round
+	 * itself. (What the walker's device shows as FOG: it measures the wood closing in, not how near the door is.)
+	 */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	float GetRuleSightCells() const { return static_cast<float>(RuleSightCells); }
+
 	// ---------- fog ----------
 
 	/**
@@ -69,6 +76,14 @@ public:
 	/** Share of sight lost as the space comes to the point of collapse. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0, ClampMax = 1))
 	float FogCollapse = 0.5f;
+
+	/** Within X cells of the door the fog has drawn right back; beyond Y it has not moved at all. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog")
+	FVector2D DoorClearCells = FVector2D(3.5, 6.5);
+
+	/** How far one sees where the fog has drawn back from the door. (It never thickens the fog.) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Fog", meta = (ClampMin = 0))
+	float DoorClearSightCells = 6.5f;
 
 	/**
 	 * Volumetric fog: the lamp's beam and the shadows of trunks show in the mist. OFF by default.
@@ -152,7 +167,10 @@ private:
 	bool bSectionsCreated = false;
 	bool bMoving = false;
 
+	TWeakObjectPtr<class AForestDoor> Door;
+
 	double EdgeDistance = 0.0;
+	double RuleSightCells = 12.0;
 	double ShownDensity = 0.0;
 	bool bFogStarted = false;
 	bool bStill = false;

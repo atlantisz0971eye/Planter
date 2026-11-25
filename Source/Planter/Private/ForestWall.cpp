@@ -4,6 +4,7 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
+#include "ForestDoor.h"
 #include "ForestLink.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -185,6 +186,35 @@ void AForestWall::UpdateFog(float DeltaSeconds)
 		SightCells *= 1.0 - FogCollapse * FMath::Square(1.0 - Tight);
 	}
 	SightCells = FMath::Clamp(SightCells, static_cast<double>(FogMinSightCells), static_cast<double>(FogMaxSightCells));
+	// (The room beyond the door has no mist in it at all.)
+	RuleSightCells = bStill ? 1.0e6 : SightCells;
+
+	// The fog draws back from the door. It is the one thing in the wood the fog does not belong to: come within
+	// a few cells of it and the air opens, so that the pair is seen standing there however far the space has
+	// closed. Only from near (the walker's own fog is what hides it from further off), and only as far as the
+	// door has appeared. This is drawing, not rule: the edge is where it was.
+	if (!Door.IsValid())
+	{
+		for (TActorIterator<AForestDoor> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsGhost())
+			{
+				Door = *It;
+				break;
+			}
+		}
+	}
+	if (Door.IsValid() && DoorClearSightCells > SightCells)
+	{
+		if (const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0))
+		{
+			const double Away = FVector::Dist2D(Pawn->GetActorLocation(), Door->GetActorLocation()) / Forest::CellSize;
+			double Near = 1.0 - (Away - DoorClearCells.X) / FMath::Max(0.1, DoorClearCells.Y - DoorClearCells.X);
+			Near = FMath::Clamp(Near, 0.0, 1.0);
+			Near = Near * Near * (3.0 - 2.0 * Near);
+			SightCells = FMath::Lerp(SightCells, static_cast<double>(DoorClearSightCells), Near * Door->GetPull());
+		}
+	}
 
 	// Height fog thins light by exp(-density * 0.001 * cm). Things are gone at about three such lengths,
 	// so density = 3000 / (sight in cm).

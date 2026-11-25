@@ -7,6 +7,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "ForestLink.h"
+#include "ForestWall.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -81,6 +82,25 @@ AForestDoor::AForestDoor()
 	SkyLight->SetCastShadows(true);
 	SkyLight->SetVolumetricScatteringIntensity(0.f);
 
+	// What comes through the fog. None of it is lit, none of it throws a shadow.
+	const auto Unshadowed = [](UStaticMeshComponent* Part)
+	{
+		Part->SetCastShadow(false);
+		Part->SetVisibility(false);
+		return Part;
+	};
+	Face = Unshadowed(MakeMesh(TEXT("Face"), Keeper));
+	// Behind the door as the viewer sees it (local +X is toward them), so that door and keeper stand against it.
+	Halo = Unshadowed(MakeMesh(TEXT("Halo"), Root));
+	Flare = Unshadowed(MakeMesh(TEXT("Flare"), Root));
+	// The planes sort by their middles: keep the face in front of both glows.
+	Face->SetTranslucentSortPriority(2);
+	Halo->SetTranslucentSortPriority(1);
+
+	GlowMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Plane.Plane")));
+	GlowMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_FogGlow.M_FogGlow")));
+	ThroughFogMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ThroughFog.M_ThroughFog")));
+
 	KeeperMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Forest/Door/SM_Goblin.SM_Goblin")));
 	DoorMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Forest/Door/SM_CarcosaDoor.SM_CarcosaDoor")));
 	SolidMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Forest/Materials/M_ForestSolid.M_ForestSolid")));
@@ -121,6 +141,52 @@ void AForestDoor::BeginPlay()
 
 	SkyLight->SetLightColor(LightColor);
 
+	// The face: the keeper's own mesh a second time, every part of it clear except the mask. (The material pushes
+	// it three centimetres toward the eye, so that it does not fight the mask it lies on for the same depth.)
+	if (UMaterialInterface* Through = ThroughFogMaterial.LoadSynchronous())
+	{
+		Face->SetStaticMesh(Keeper->GetStaticMesh());
+		UMaterialInstanceDynamic* Nothing = UMaterialInstanceDynamic::Create(Through, this);
+		Nothing->SetScalarParameterValue(TEXT("Opacity"), 0.f);
+		FaceMID = UMaterialInstanceDynamic::Create(Through, this);
+		FaceMID->SetVectorParameterValue(TEXT("Color"), MaskColor * FaceBrightness);
+		FaceMID->SetScalarParameterValue(TEXT("Opacity"), 0.f);
+		const int32 MaskSlot = Face->GetMaterialIndex(TEXT("CT_Mask"));
+		for (int32 Slot = 0; Slot < Face->GetNumMaterials(); ++Slot)
+		{
+			Face->SetMaterial(Slot, Slot == MaskSlot ? FaceMID.Get() : Nothing);
+		}
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Through-fog material %s is missing"), *ThroughFogMaterial.ToString());
+	}
+
+	// The two glows: upright discs turned to the viewer with the rest.
+	UStaticMesh* Plane = GlowMesh.LoadSynchronous();
+	UMaterialInterface* Glow = GlowMaterial.LoadSynchronous();
+	if (Plane && Glow)
+	{
+		const auto Disc = [this, Plane, Glow](UStaticMeshComponent* Part, const FVector& Where, float Radius, const FLinearColor& Color)
+		{
+			Part->SetStaticMesh(Plane);
+			Part->SetRelativeLocationAndRotation(Where, FRotator(90.0, 0.0, 0.0));
+			Part->SetRelativeScale3D(FVector(Radius / 50.0));
+			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Glow, this);
+			MID->SetVectorParameterValue(TEXT("Color"), Color);
+			MID->SetScalarParameterValue(TEXT("Strength"), 0.f);
+			Part->SetMaterial(0, MID);
+			return MID;
+		};
+		HaloMID = Disc(Halo, FVector(-110.0, 0.0, FloatHeight + 118.0), HaloRadius, HaloColor);
+		FlareMID = Disc(Flare, FVector(-230.0, 0.0, FloatHeight + 150.0), FlashRadius, FlashColor);
+	}
+	else
+	{
+		UE_LOG(LogForest, Warning, TEXT("Glow mesh %s or material %s is missing"), *GlowMesh.ToString(), *GlowMaterial.ToString());
+	}
+
+	SetShown(false);
 	SetActorHiddenInGame(true);
 
 	if (UForestLink* Link = GetGameInstance() ? GetGameInstance()->GetSubsystem<UForestLink>() : nullptr)
@@ -216,7 +282,9 @@ void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 			Ghost->GhostStart = GetWorld()->GetTimeSeconds();
 			Ghost->Hang->SetRelativeTransform(Hang->GetRelativeTransform());
 			Ghost->Stand->SetRelativeTransform(Stand->GetRelativeTransform());
+			Ghost->SetShown(true);
 			Ghost->Rope->SetVisibility(false);
+			Ghost->Face->SetVisibility(false);
 			Ghost->SetActorHiddenInGame(false);
 		}
 	}
@@ -225,9 +293,13 @@ void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 	if (Manifest <= 0.0)
 	{
 		bSeen = false;
+		SetShown(false);
 		SetActorHiddenInGame(true);
 		return;
 	}
+	// The actor itself stays on from here: only its parts come and go with the glimpses, so that the flash of
+	// an arrival shows even while the pair is not yet to be seen.
+	SetActorHiddenInGame(false);
 
 	Target = Forest::OnGround(InDoor.X, InDoor.Y);
 	if (InDoor.bJumped || !bWasShown)
@@ -236,7 +308,88 @@ void AForestDoor::HandleDoor(const FForestDoor& InDoor)
 		SetActorLocation(Target);
 		TurnToViewer(0.f, true);
 		Arrive();
+		FlashStart = GetWorld()->GetTimeSeconds();
 	}
+}
+
+void AForestDoor::SetShown(bool bShown)
+{
+	Hang->SetVisibility(bShown, true);
+	Stand->SetVisibility(bShown, true);
+	if (!bShown)
+	{
+		Halo->SetVisibility(false);
+	}
+	// The face is only ever switched on by Veil.
+	Face->SetVisibility(false);
+}
+
+double AForestDoor::Covered(double Cells)
+{
+	if (!Edge.IsValid())
+	{
+		Edge = Cast<AForestWall>(UGameplayStatics::GetActorOfClass(this, AForestWall::StaticClass()));
+	}
+	if (!Edge.IsValid())
+	{
+		return 1.0;
+	}
+	// Height fog lets through exp(-density * 0.001 * cm) of what is behind it.
+	return 1.0 - FMath::Exp(-static_cast<double>(Edge->GetFogDensity()) * 0.001 * Cells * Forest::CellSize);
+}
+
+void AForestDoor::Veil(double Cells, double Present, double Now)
+{
+	// Neither is there in clear air: there is no fog for the mask to come through, or for the light to hang in.
+	const double Fogged = bSeen ? Covered(Cells) : 0.0;
+
+	// The face: from far it fades in, and near, where the fog has drawn back, the keeper itself takes its place.
+	const double In = 1.0 - Smooth((Cells - FaceFarCells.X) / FMath::Max(0.1, FaceFarCells.Y - FaceFarCells.X));
+	const double Out = Smooth((Cells - FaceNearCells.X) / FMath::Max(0.1, FaceNearCells.Y - FaceNearCells.X));
+	const double Seen = Fogged * In * Out * Present;
+	if (FaceMID)
+	{
+		FaceMID->SetScalarParameterValue(TEXT("Opacity"), static_cast<float>(Seen));
+		Face->SetVisibility(Seen > 0.004);
+	}
+
+	// The glow behind the door, with the door's own slow flicker.
+	const double Near = 1.0 - Smooth((Cells - HaloCells.X) / FMath::Max(0.1, HaloCells.Y - HaloCells.X));
+	const double Lit = Fogged * Near * Present * (0.86 + 0.14 * FMath::Sin(Now / 0.34) * FMath::Sin(Now / 0.91));
+	if (HaloMID)
+	{
+		HaloMID->SetScalarParameterValue(TEXT("Strength"), static_cast<float>(HaloBrightness * Lit));
+		Halo->SetVisibility(Lit > 0.004);
+	}
+}
+
+void AForestDoor::Flash(double Cells, double Now)
+{
+	if (bFlashNow)
+	{
+		bFlashNow = false;
+		FlashStart = Now;
+	}
+	if (!FlareMID)
+	{
+		return;
+	}
+	// Sheet lightning with no thunder: up at once, down in a fifth of a second, and a weaker flicker after it.
+	const double Age = Now - FlashStart;
+	double Lit = 0.0;
+	if (Age >= 0.0 && Age < 0.7)
+	{
+		Lit = FMath::Exp(-Age / 0.085);
+		if (Age > 0.17)
+		{
+			Lit += 0.55 * FMath::Exp(-(Age - 0.17) / 0.06);
+		}
+		Lit *= FMath::Min(1.0, Age / 0.025);
+	}
+	const double Reach = 1.0 - Smooth((Cells - FlashCells.X) / FMath::Max(0.1, FlashCells.Y - FlashCells.X));
+	const double Strength = FlashBrightness * Lit * Reach * Covered(Cells);
+	FlareMID->SetScalarParameterValue(TEXT("Strength"), static_cast<float>(Strength));
+	Flare->SetVisibility(Strength > 0.002);
 }
 
 float AForestDoor::GetPull() const
@@ -404,18 +557,21 @@ void AForestDoor::Tick(float DeltaSeconds)
 	if (bNow != bSeen)
 	{
 		bSeen = bNow;
-		SetActorHiddenInGame(!bSeen);
+		SetShown(bSeen);
 	}
 	// Dark to anyone far off (see GlowCells).
-	double Glow = 1.0;
+	double Cells = 0.0;
 	if (const APlayerController* Player = UGameplayStatics::GetPlayerController(this, 0))
 	{
 		FVector ViewLocation;
 		FRotator ViewRotation;
 		Player->GetPlayerViewPoint(ViewLocation, ViewRotation);
-		const double Cells = FVector::Dist2D(ViewLocation, GetActorLocation()) / Forest::CellSize;
-		Glow = 1.0 - Smooth((Cells - GlowCells.X) / FMath::Max(0.1, GlowCells.Y - GlowCells.X));
+		Cells = FVector::Dist2D(ViewLocation, GetActorLocation()) / Forest::CellSize;
 	}
+	const double Glow = 1.0 - Smooth((Cells - GlowCells.X) / FMath::Max(0.1, GlowCells.Y - GlowCells.X));
 	// Dimmer while it is still only arriving; full once the server would let it be walked through and beyond.
-	Shine(Glow * FMath::Lerp(0.55, 1.0, Smooth((Manifest - SteadyAt) / FMath::Max(0.01, 1.0 - SteadyAt))), Now);
+	const double Present = FMath::Lerp(0.55, 1.0, Smooth((Manifest - SteadyAt) / FMath::Max(0.01, 1.0 - SteadyAt)));
+	Shine(Glow * Present, Now);
+	Veil(Cells, Present, Now);
+	Flash(Cells, Now);
 }
