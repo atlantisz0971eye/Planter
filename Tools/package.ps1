@@ -1,4 +1,4 @@
-# Packages the game for Windows: builds, cooks and stages it with Unreal's own tool, then copies in the two things
+﻿# Packages the game for Windows: builds, cooks and stages it with Unreal's own tool, then copies in the two things
 # that are not Unreal assets: the sounds (Audio/) and the mind server (a Node runtime and the forest folder), which
 # the game starts for itself (UForestLink::StartOwnServer looks for <project>/Server).
 #
@@ -23,8 +23,15 @@ function Copy-Server([string]$To) {
   if (Test-Path $To) { Remove-Item $To -Recurse -Force -Confirm:$false }
   New-Item -ItemType Directory -Force "$To\forest" | Out-Null
   Copy-Item $Node "$To\node.exe"
-  $license = Join-Path (Split-Path $Node) 'LICENSE'
-  if (Test-Path $license) { Copy-Item $license "$To\node-LICENSE.txt" }
+  # Node may be passed on with its licence text beside it. The copy kept in Tools\licenses is the LICENSE file of the
+  # version named in node-VERSION.txt beside it; a different Node needs that version's file
+  # (https://raw.githubusercontent.com/nodejs/node/<version>/LICENSE).
+  $license = Join-Path $PSScriptRoot 'licenses\node-LICENSE.txt'
+  if (-not (Test-Path $license)) { throw "the Node licence text is missing: $license" }
+  Copy-Item $license "$To\node-LICENSE.txt"
+  $has = & $Node --version
+  $for = (Get-Content (Join-Path $PSScriptRoot 'licenses\node-VERSION.txt') -TotalCount 1).Trim()
+  if ($has -ne $for) { Write-Warning "bundling Node $has, but the licence text kept here is from ${for}: fetch that version's LICENSE" }
   foreach ($name in 'server.js', 'ws.js', 'recorder.js', 'package.json', 'package-lock.json') { Copy-Item (Join-Path $Forest $name) "$To\forest\$name" }
   foreach ($name in 'sim', 'node_modules') { Copy-Item (Join-Path $Forest $name) "$To\forest\$name" -Recurse }
   # (what a copy from a Mac leaves behind, and anything that should not be there)
