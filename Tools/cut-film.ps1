@@ -1,5 +1,7 @@
 # Cuts a filmed walk down to a short film: a list of (start, length[, speed]) in seconds of the source, joined with
-# hard cuts. A speed below 1 slows that piece down (0.4 = two and a half times as long), picture and sound alike.
+# hard cuts. A speed below 1 slows that piece's picture down (0.4 = two and a half times as long). Its sound is NOT
+# slowed (stretched sound stutters): the sound simply runs on at its own speed for as long as the slowed picture
+# lasts. So that it then runs on unbroken, start the next piece where that sound stops: start + length / speed.
 #
 #   powershell -ExecutionPolicy Bypass -File Tools\cut-film.ps1                    the newest film (two minutes)
 #   powershell -ExecutionPolicy Bypass -File Tools\cut-film.ps1 -Film one-minute   the first one
@@ -34,12 +36,12 @@ $films = @{
       @(15.6, 13.4),        # her last page, the arm goes down, raised again to see the dial, into the wood
       @(44.5, 4.5),         # a trunk in the torch, a hand on the bark
       @(53.4, 15.4),        # the arm comes up: three things she says, read as they are typed
-      @(68.8, 0.7, 0.4),    # ... and a stumble as it goes down (slowed)
-      @(69.5, 1.4),         # on
+      @(68.8, 0.7, 0.4),    # ... and a stumble as it goes down (slowed; its sound runs to 70.55)
+      @(70.55, 1.4),        # on
       @(74.6, 4.6),         # "I am threading my voice through the bramble so you can find me"
       @(85.4, 5.55),        # "The brambles loosen their hold", the arm down, walking
-      @(90.95, 0.9, 0.4),   # the stumble: both hands thrown forward, the camera into the bark (slowed)
-      @(91.85, 1.35),       # up again
+      @(90.95, 0.9, 0.4),   # the stumble: both hands thrown forward, the camera into the bark (slowed; sound to 93.2)
+      @(93.2, 1.35),        # on
       @(97.7, 3.5),         # "Walk gently through the fog, and I will find your footsteps again"
       @(106.0, 2.0),        # the fog turning red
       @(118.6, 4.8),        # a glance at the wrist; the door and its keeper an arm's length away; gone
@@ -51,16 +53,20 @@ if (-not $films.ContainsKey($Film)) { throw "no film called $Film (there are: $(
 $src = $films[$Film].Source; $parts = $films[$Film].Parts
 $Out = "E:\Planter\Planter\Saved\Shots\planter-$Film.mp4"
 $inputs = @(); $filters = @(); $labels = ''; $total = 0.0; $i = 0
+# Where the sound of one piece runs straight on into the next (see above), the dip between them is only long enough
+# to hide a click; elsewhere it is a twentieth of a second each way.
+$heard = @(foreach ($p in $parts) { $speed = if ($p.Count -gt 2) { [double]$p[2] } else { 1.0 }; , @([double]$p[0], ([double]$p[0] + $p[1] / $speed)) })
 foreach ($p in $parts) {
   $speed = if ($p.Count -gt 2) { [double]$p[2] } else { 1.0 }
   $long = $p[1] / $speed
-  $inputs += '-ss', ('{0:0.###}' -f $p[0]), '-t', ('{0:0.###}' -f $p[1]), '-i', $src
-  $end = '{0:0.###}' -f ($long - 0.05)
-  $slowV = if ($speed -ne 1.0) { 'setpts=(PTS-STARTPTS)/{0:0.###},' -f $speed } else { '' }
-  # (atempo takes 0.5 to 2 at a time; a slower piece is two of them in a row)
-  $slowA = if ($speed -eq 1.0) { '' } elseif ($speed -ge 0.5) { 'atempo={0:0.###},' -f $speed } else { 'atempo=0.5,atempo={0:0.###},' -f ($speed / 0.5) }
+  $in = if ($i -gt 0 -and [math]::Abs($heard[$i][0] - $heard[$i - 1][1]) -lt 0.002) { 0.004 } else { 0.05 }
+  $away = if ($i -lt $parts.Count - 1 -and [math]::Abs($heard[$i + 1][0] - $heard[$i][1]) -lt 0.002) { 0.004 } else { 0.05 }
+  # (as much of the source as the piece lasts in the film: all of it is heard, only the first $p[1] seconds are seen)
+  $inputs += '-ss', ('{0:0.###}' -f $p[0]), '-t', ('{0:0.###}' -f $long), '-i', $src
+  $end = '{0:0.###}' -f ($long - $away)
+  $slowV = if ($speed -ne 1.0) { 'trim=duration={0:0.###},setpts=(PTS-STARTPTS)/{1:0.###},' -f $p[1], $speed } else { '' }
   $filters += "[$($i):v]$($slowV)scale=$($Width):$($Height):flags=lanczos,fps=60,setsar=1,format=yuv420p[v$i]"
-  $filters += "[$($i):a]$($slowA)aresample=48000,afade=t=in:d=0.05,afade=t=out:st=$($end):d=0.05[a$i]"
+  $filters += "[$($i):a]aresample=48000,afade=t=in:d=$($in),afade=t=out:st=$($end):d=$($away)[a$i]"
   $labels += "[v$i][a$i]"; $total += $long; $i++
 }
 $fadeAt = '{0:0.###}' -f ($total - 1.2)
