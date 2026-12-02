@@ -48,6 +48,19 @@ Windows 试玩版 / Windows test build
 结束后再来一局     R
 退出               菜单里的 LEAVE
 
+用 Xbox 手柄也可以（插上就能用，随时可以和键鼠换着用）：
+走                 左摇杆（推得轻走得慢）
+转向、抬头低头     右摇杆
+抬起终端           按住左扳机（LT）
+转终端上的旋钮     LB / RB；十字键左右是一格一格地转
+菜单：移动、调数值 十字键或左摇杆
+确认、翻页         A
+返回上一页         B
+菜单               菜单键（三条横线的那个）
+结束后再来一局     Y
+摇杆的快慢、上下反转、震动开关在 SETTINGS → CONTROLS。
+PlayStation 手柄在 Windows 上通常要经过 Steam 才认得出来。
+
 开头几页字会告诉你其余需要知道的事。
 
 画面和声音
@@ -126,6 +139,19 @@ Confirm, next page      left click, Space or Enter
 Menu, back one page     Tab or Esc
 Another walk at the end R
 Quit                    LEAVE in the menu
+
+An Xbox controller works too (plug it in; you can change between it and the keys at any time):
+Walk                    left stick (a light push walks slowly)
+Look                    right stick
+Raise the device        hold the left trigger (LT)
+Turn its dial           LB / RB; the D-pad, left and right, one notch at a time
+Menu: move, change      the D-pad or the left stick
+Confirm, next page      A
+Back one page           B
+Menu                    the menu button
+Another walk at the end Y
+Stick speed, flipping up and down, and vibration are under SETTINGS > CONTROLS.
+A PlayStation controller on Windows usually has to go through Steam to be seen.
 
 The first pages on the device tell you the rest.
 

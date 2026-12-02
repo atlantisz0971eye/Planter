@@ -11,6 +11,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/GameInstance.h"
 #include "ForestLink.h"
+#include "ForestOptions.h"
 
 namespace
 {
@@ -319,6 +320,9 @@ void UForestEndScreen::HandleOver(const FForestOver& Over)
 
 	const UForestLink* Link = GetLink(this);
 	const bool bCanRestart = Link && Link->IsLive() && Link->IsPlayer();
-	Hint->SetText(FText::FromString(bCanRestart ? Forest::Say(TEXT("Press R for a new forest, Tab for the menu"), TEXT("按 R 换一片林子，Tab 打开菜单")) : TEXT("")));
+	const TCHAR* Keys = Forest::UsingPad()
+		? Forest::Say(TEXT("Press Y for a new forest, MENU for the menu"), TEXT("按 Y 换一片林子，菜单键打开菜单"))
+		: Forest::Say(TEXT("Press R for a new forest, Tab for the menu"), TEXT("按 R 换一片林子，Tab 打开菜单"));
+	Hint->SetText(FText::FromString(bCanRestart ? Keys : TEXT("")));
 	Card->SetVisibility(ESlateVisibility::HitTestInvisible);
 }

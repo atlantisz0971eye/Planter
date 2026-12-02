@@ -146,9 +146,11 @@ void AForestWalker::ShowMenu()
 	}
 	if (Device)
 	{
-		Device->ShowMenu(Title, Lines, MenuIndex, bValues
-			? Say(TEXT("W / S    A / D    CLICK"), TEXT("W / S 选择    A / D 调整    点击确认"))
-			: Say(TEXT("W / S    CLICK"), TEXT("W / S 选择    点击确认")), Note);
+		// (what the last line names is whatever is in the hands: ReadHands shows the menu again when that changes)
+		const FString Keys = Forest::UsingPad()
+			? (bValues ? Say(TEXT("STICK    A    B: BACK"), TEXT("摇杆选择、调整    A 确认    B 返回")) : Say(TEXT("STICK    A    B: BACK"), TEXT("摇杆选择    A 确认    B 返回")))
+			: (bValues ? Say(TEXT("W / S    A / D    CLICK"), TEXT("W / S 选择    A / D 调整    点击确认")) : Say(TEXT("W / S    CLICK"), TEXT("W / S 选择    点击确认")));
+		Device->ShowMenu(Title, Lines, MenuIndex, Keys, Note);
 	}
 }
 
@@ -238,7 +240,12 @@ void AForestWalker::BuildMenu(FString& Title, FString& Note)
 			// Straight on, the device still held up: Yasmine speaks first.
 			if (bBrief && Device)
 			{
-				const TArray<FString>& Pages = Forest::Chinese() && BriefingChinese.Num() > 0 ? BriefingChinese : Briefing;
+				// (the keys she names are those of whatever chose BEGIN: the mouse, the keys or a pad)
+				TArray<FString> Pages;
+				for (const FString& One : Forest::Chinese() && BriefingChinese.Num() > 0 ? BriefingChinese : Briefing)
+				{
+					Pages.Add(Told(One));
+				}
 				if (Pages.Num() > 0)
 				{
 					Device->Read(BriefingTitle, Pages);
@@ -276,7 +283,17 @@ void AForestWalker::BuildMenu(FString& Title, FString& Note)
 		Page(Say(TEXT("PICTURE"), TEXT("画面")), EForestMenu::Picture);
 		Page(Say(TEXT("CAMERA"), TEXT("镜头")), EForestMenu::Lens);
 		Page(Say(TEXT("SOUND"), TEXT("声音")), EForestMenu::Sound);
+		Page(Say(TEXT("CONTROLS"), TEXT("操控")), EForestMenu::Controls);
 		Page(Say(TEXT("HER VOICE"), TEXT("她的声音")), EForestMenu::Voice);
+		Back();
+		break;
+
+	case EForestMenu::Controls:
+		Title = Say(TEXT("CONTROLS"), TEXT("操控"));
+		Value(Say(TEXT("MOUSE"), TEXT("鼠标")), Percent(Set.Mouse), [&Set](int32 Way) { Step(Set.Mouse, Way, 0.1f, 0.3f, 2.f); });
+		Value(Say(TEXT("PAD: LOOK"), TEXT("手柄：转向")), Percent(Set.Pad), [&Set](int32 Way) { Step(Set.Pad, Way, 0.1f, 0.3f, 2.f); });
+		Value(Say(TEXT("PAD: UP IS"), TEXT("手柄：上推是")), Set.bPadFlip ? Say(TEXT("DOWN"), TEXT("低头")) : Say(TEXT("UP"), TEXT("抬头")), [&Set](int32) { Set.bPadFlip = !Set.bPadFlip; Forest::SaveOptions(); });
+		Value(Say(TEXT("PAD: SHAKE"), TEXT("手柄：震动")), OnOff(Set.bShudder), [&Set](int32) { Set.bShudder = !Set.bShudder; Forest::SaveOptions(); });
 		Back();
 		break;
 
@@ -298,7 +315,6 @@ void AForestWalker::BuildMenu(FString& Title, FString& Note)
 		Value(Say(TEXT("GRAIN"), TEXT("噪点和色散")), OnOff(Set.bLens), [&Set](int32) { Set.bLens = !Set.bLens; Forest::SaveOptions(); });
 		// Never off: the bending of the picture is how the door is found.
 		Value(Say(TEXT("BENDING"), TEXT("画面弯曲")), Percent(Set.Bend), [&Set](int32 Way) { Step(Set.Bend, Way, 0.1f, 0.5f, 1.f); });
-		Value(Say(TEXT("MOUSE"), TEXT("鼠标")), Percent(Set.Mouse), [&Set](int32 Way) { Step(Set.Mouse, Way, 0.1f, 0.3f, 2.f); });
 		Back();
 		break;
 
@@ -350,7 +366,7 @@ void AForestWalker::BuildMenu(FString& Title, FString& Note)
 			}
 			else
 			{
-				MenuSaid = Say(TEXT("COPY THE NAME FIRST, THEN CLICK"), TEXT("先复制模型名，再点这里"));
+				MenuSaid = Forest::UsingPad() ? Say(TEXT("COPY THE NAME FIRST, THEN PRESS A"), TEXT("先复制模型名，再按 A")) : Say(TEXT("COPY THE NAME FIRST, THEN CLICK"), TEXT("先复制模型名，再点这里"));
 				ShowMenu();
 			}
 		});
@@ -505,7 +521,7 @@ void AForestWalker::BuildVoice(FString& Note)
 			}
 			else
 			{
-				MenuSaid = Say(TEXT("COPY THE ADDRESS FIRST, THEN CLICK"), TEXT("先复制地址，再点这里"));
+				MenuSaid = Forest::UsingPad() ? Say(TEXT("COPY THE ADDRESS FIRST, THEN PRESS A"), TEXT("先复制地址，再按 A")) : Say(TEXT("COPY THE ADDRESS FIRST, THEN CLICK"), TEXT("先复制地址，再点这里"));
 			}
 			ShowMenu();
 		});
@@ -526,7 +542,7 @@ void AForestWalker::BuildVoice(FString& Note)
 		}
 		else
 		{
-			MenuSaid = Say(TEXT("COPY THE KEY FIRST, THEN CLICK"), TEXT("先复制密钥，再点这里"));
+			MenuSaid = Forest::UsingPad() ? Say(TEXT("COPY THE KEY FIRST, THEN PRESS A"), TEXT("先复制密钥，再按 A")) : Say(TEXT("COPY THE KEY FIRST, THEN CLICK"), TEXT("先复制密钥，再点这里"));
 		}
 		ShowMenu();
 	});

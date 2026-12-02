@@ -12,6 +12,7 @@
 #include "EngineUtils.h"
 #include "ForestDoor.h"
 #include "ForestLink.h"
+#include "ForestOptions.h"
 #include "ForestWalker.h"
 #include "ForestWall.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -664,7 +665,7 @@ void AForestDevice::Paint(UCanvas* Canvas, int32 Width, int32 Height)
 		Words(FString::Printf(TEXT("%d / %d"), PageIndex + 1, Pages.Num()), 256.0, 436.0, 1.0, Phosphor * 0.45f);
 		if (Typed >= Page.Len() && FMath::Fmod(Now * 1.6, 1.0) < 0.62)
 		{
-			Words(Forest::Say(TEXT("CLICK"), TEXT("点击")), 256.0, 466.0, 1.1, Amber);
+			Words(Forest::UsingPad() ? Forest::Say(TEXT("PRESS A"), TEXT("按 A")) : Forest::Say(TEXT("CLICK"), TEXT("点击")), 256.0, 466.0, 1.1, Amber);
 		}
 		return;
 	}

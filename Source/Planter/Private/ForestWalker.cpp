@@ -16,6 +16,7 @@
 #include "ForestTrees.h"
 #include "ForestWall.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "InputCoreTypes.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -73,16 +74,17 @@ AForestWalker::AForestWalker()
 	bUseControllerRotationRoll = false;
 
 	// Yasmine speaks first. She does not send the walker after anything: she is looking for them, and says so.
+	// ({move}, {raise} and {tune} are where she names what to press: Told() puts in the keys or the pad's.)
 	Briefing = {
 		TEXT("It is Yasmine.\n\nYou made me. You may not remember."),
 		TEXT("I cannot see you in this fog.\n\nI only feel where you step."),
 		TEXT("I am looking for you.\n\nI think you are looking for me."),
 		TEXT("When I plant, I wait.\n\nCome to where the young trees rise, and I will feel you there."),
-		TEXT("Walk: W A S D.\nLook: the mouse.\n\nWhen you stand still the fog closes in, and I lose you."),
-		TEXT("This set on your wrist is how I reach you.\n\nHold RIGHT MOUSE to raise it. My words come up here."),
+		TEXT("{move}\n\nWhen you stand still the fog closes in, and I lose you."),
+		TEXT("This set on your wrist is how I reach you.\n\n{raise} My words come up here."),
 		TEXT("The bar shows how thick the fog is around you.\n\nWhere something is planted, it gives way a little."),
 		TEXT("There is something else in this wood.\n\nIt is not me. I do not know what it wants with you."),
-		TEXT("The WHEEL (or Q and E) tunes this set to it.\n\nWhen the two waves meet, turn yourself. The marks fill toward it."),
+		TEXT("{tune}\n\nWhen the two waves meet, turn yourself. The marks fill toward it."),
 		TEXT("I will be here.\n\nWalk."),
 	};
 	BriefingChinese = {
@@ -90,11 +92,11 @@ AForestWalker::AForestWalker()
 		TEXT("这片雾里我看不见你。\n\n我只感觉得到你落脚的地方。"),
 		TEXT("我在找你。\n\n我想，你也在找我。"),
 		TEXT("我种下什么，就在那里等。\n\n到幼树长起来的地方来，我会感觉到你。"),
-		TEXT("走：W A S D。\n看：鼠标。\n\n你一站住，雾就合拢，我就找不到你了。"),
-		TEXT("你腕上这台机器，是我够到你的办法。\n\n按住鼠标右键把它抬起来。我的话会出现在这里。"),
+		TEXT("{move}\n\n你一站住，雾就合拢，我就找不到你了。"),
+		TEXT("你腕上这台机器，是我够到你的办法。\n\n{raise}我的话会出现在这里。"),
 		TEXT("那条横格，是你身边的雾有多浓。\n\n哪里种下了东西，雾就让开一点。"),
 		TEXT("这林子里还有别的东西。\n\n它不是我。我不知道它要你什么。"),
-		TEXT("滚轮（或 Q、E）把这台机器对准它。\n\n两条波叠在一起的时候，转身。刻度会朝它亮起来。"),
+		TEXT("{tune}\n\n两条波叠在一起的时候，转身。刻度会朝它亮起来。"),
 		TEXT("我会在这里。\n\n走吧。"),
 	};
 }
@@ -197,8 +199,261 @@ void AForestWalker::BeginPlay()
 	SyncActor();
 }
 
+FString AForestWalker::Told(const FString& Page) const
+{
+	const bool bPad = Forest::UsingPad();
+	FString Out = Page;
+	Out.ReplaceInline(TEXT("{move}"), bPad
+		? Forest::Say(TEXT("Walk: LEFT STICK.\nLook: RIGHT STICK."), TEXT("走：左摇杆。\n看：右摇杆。"))
+		: Forest::Say(TEXT("Walk: W A S D.\nLook: the mouse."), TEXT("走：W A S D。\n看：鼠标。")));
+	Out.ReplaceInline(TEXT("{raise}"), bPad
+		? Forest::Say(TEXT("Hold LEFT TRIGGER to raise it."), TEXT("按住左扳机把它抬起来。"))
+		: Forest::Say(TEXT("Hold RIGHT MOUSE to raise it."), TEXT("按住鼠标右键把它抬起来。")));
+	Out.ReplaceInline(TEXT("{tune}"), bPad
+		? Forest::Say(TEXT("LB and RB tune this set to it."), TEXT("LB 和 RB 把这台机器对准它。"))
+		: Forest::Say(TEXT("The WHEEL (or Q and E) tunes this set to it."), TEXT("滚轮（或 Q、E）把这台机器对准它。")));
+	return Out;
+}
+
+void AForestWalker::ReadHands(APlayerController* Player, float DeltaSeconds)
+{
+	Hands = FForestHands();
+	const FForestOptions& Set = Forest::Options();
+	const bool bInMenu = Menu != EForestMenu::None;
+
+	FVector2D Left = AutoStick;
+	FVector2D Right = AutoStickLook;
+	bool bPadTouched = !Left.IsNearlyZero() || !Right.IsNearlyZero();
+	bool bKeysTouched = false;
+	FIntPoint Push = FIntPoint::ZeroValue;
+
+	if (Player)
+	{
+		const auto Down = [Player](const FKey& Key) { return Player->IsInputKeyDown(Key); };
+		const auto Hit = [Player](const FKey& Key) { return Player->WasInputKeyJustPressed(Key); };
+
+		// ---- the keys and the mouse ----
+		Hands.Walk.X += (Down(EKeys::W) || Down(EKeys::Up)) ? 1.0 : 0.0;
+		Hands.Walk.X -= (Down(EKeys::S) || Down(EKeys::Down)) ? 1.0 : 0.0;
+		Hands.Walk.Y += Down(EKeys::D) ? 1.0 : 0.0;
+		Hands.Walk.Y -= Down(EKeys::A) ? 1.0 : 0.0;
+
+		float MouseX = 0.f;
+		float MouseY = 0.f;
+		Player->GetInputMouseDelta(MouseX, MouseY);
+		const float MouseSpeed = MouseSensitivity * Set.Mouse;
+		Hands.Look.X += MouseX * MouseSpeed;
+		Hands.Look.Y += MouseY * MouseSpeed;
+		// (in a menu the arrows change the line's value, and leave the view alone)
+		if (!bInMenu)
+		{
+			Hands.Look.X += Down(EKeys::Right) ? KeyTurnSpeed * DeltaSeconds : 0.0;
+			Hands.Look.X -= Down(EKeys::Left) ? KeyTurnSpeed * DeltaSeconds : 0.0;
+		}
+
+		Hands.bRaise |= Down(EKeys::RightMouseButton);
+		// The dial: one notch per click of the wheel; Q and E turn it steadily.
+		Hands.Notches += Hit(EKeys::MouseScrollUp) ? 1.0 : 0.0;
+		Hands.Notches -= Hit(EKeys::MouseScrollDown) ? 1.0 : 0.0;
+		Hands.Notches += Down(EKeys::E) ? 8.0 * DeltaSeconds : 0.0;
+		Hands.Notches -= Down(EKeys::Q) ? 8.0 * DeltaSeconds : 0.0;
+
+		Hands.bConfirm |= Hit(EKeys::LeftMouseButton) || Hit(EKeys::SpaceBar) || Hit(EKeys::Enter);
+		// (Escape leaves a play-in-editor session, so Tab does the same thing.)
+		Hands.bMenu |= Hit(EKeys::Tab) || Hit(EKeys::Escape);
+		Hands.bAgain |= Hit(EKeys::R);
+		Hands.MenuStep -= (Hit(EKeys::W) || Hit(EKeys::Up) || Hit(EKeys::MouseScrollUp)) ? 1 : 0;
+		Hands.MenuStep += (Hit(EKeys::S) || Hit(EKeys::Down) || Hit(EKeys::MouseScrollDown)) ? 1 : 0;
+		Hands.MenuTurn -= (Hit(EKeys::A) || Hit(EKeys::Left)) ? 1 : 0;
+		Hands.MenuTurn += (Hit(EKeys::D) || Hit(EKeys::Right)) ? 1 : 0;
+
+		bKeysTouched = !Hands.Walk.IsNearlyZero() || FMath::Abs(MouseX) + FMath::Abs(MouseY) > 0.f || Hands.bRaise
+			|| Hands.Notches != 0.0 || Hands.bConfirm || Hands.bMenu || Hands.bAgain || Hands.MenuStep != 0 || Hands.MenuTurn != 0
+			|| Down(EKeys::Left) || Down(EKeys::Right);
+
+		// ---- the pad ----
+		// The sticks are read as they are and given a round dead zone here (the engine's is one axis at a time,
+		// which pulls a stick held at an angle toward straight ahead).
+		if (const UPlayerInput* Keys = Player->PlayerInput)
+		{
+			Left += FVector2D(Keys->GetRawKeyValue(EKeys::Gamepad_LeftX), Keys->GetRawKeyValue(EKeys::Gamepad_LeftY));
+			Right += FVector2D(Keys->GetRawKeyValue(EKeys::Gamepad_RightX), Keys->GetRawKeyValue(EKeys::Gamepad_RightY));
+		}
+		const bool bTrigger = Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > 0.3f;
+		Hands.bRaise |= bTrigger;
+		Hands.Notches += Down(EKeys::Gamepad_RightShoulder) ? 8.0 * DeltaSeconds : 0.0;
+		Hands.Notches -= Down(EKeys::Gamepad_LeftShoulder) ? 8.0 * DeltaSeconds : 0.0;
+		const bool bPadConfirm = Hit(EKeys::Gamepad_FaceButton_Bottom);
+		const bool bPadBack = Hit(EKeys::Gamepad_FaceButton_Right);
+		const bool bPadMenu = Hit(EKeys::Gamepad_Special_Right);
+		const bool bPadAgain = Hit(EKeys::Gamepad_FaceButton_Top);
+		Hands.bConfirm |= bPadConfirm;
+		Hands.bBack |= bPadBack;
+		Hands.bMenu |= bPadMenu;
+		Hands.bAgain |= bPadAgain;
+
+		const bool bCross = Down(EKeys::Gamepad_DPad_Up) || Down(EKeys::Gamepad_DPad_Down) || Down(EKeys::Gamepad_DPad_Left) || Down(EKeys::Gamepad_DPad_Right);
+		if (bInMenu)
+		{
+			Push.Y = (Down(EKeys::Gamepad_DPad_Down) ? 1 : 0) - (Down(EKeys::Gamepad_DPad_Up) ? 1 : 0);
+			Push.X = Push.Y != 0 ? 0 : (Down(EKeys::Gamepad_DPad_Right) ? 1 : 0) - (Down(EKeys::Gamepad_DPad_Left) ? 1 : 0);
+		}
+		else
+		{
+			// Out of a menu the D-pad turns the dial a notch at a time.
+			Hands.Notches += Hit(EKeys::Gamepad_DPad_Right) ? 1.0 : 0.0;
+			Hands.Notches -= Hit(EKeys::Gamepad_DPad_Left) ? 1.0 : 0.0;
+		}
+		bPadTouched |= bTrigger || bCross || bPadConfirm || bPadBack || bPadMenu || bPadAgain
+			|| Down(EKeys::Gamepad_RightShoulder) || Down(EKeys::Gamepad_LeftShoulder);
+	}
+
+	// The left stick: which way, and how hard. Past the dead zone it starts at PadSlowest of the pace, not at nothing.
+	const double LeftPush = Left.Size();
+	if (LeftPush > PadDeadZone.X)
+	{
+		const double Share = FMath::Clamp((LeftPush - PadDeadZone.X) / FMath::Max(0.05, 0.95 - PadDeadZone.X), 0.0, 1.0);
+		const FVector2D Way = Left / LeftPush;
+		if (!bInMenu)
+		{
+			Hands.Walk += FVector2D(Way.Y, Way.X) * FMath::Lerp(static_cast<double>(PadSlowest), 1.0, Share);
+		}
+		// In a menu it moves the hand, as the D-pad does.
+		else if (Push == FIntPoint::ZeroValue && LeftPush > 0.55)
+		{
+			if (FMath::Abs(Left.Y) >= FMath::Abs(Left.X))
+			{
+				Push.Y = Left.Y > 0.0 ? -1 : 1;
+			}
+			else
+			{
+				Push.X = Left.X > 0.0 ? 1 : -1;
+			}
+		}
+		bPadTouched = true;
+	}
+	if (Hands.Walk.SizeSquared() > 1.0)
+	{
+		Hands.Walk.Normalize();
+	}
+
+	// The right stick: gentle near the middle, quick at the edge.
+	const double RightPush = Right.Size();
+	if (RightPush > PadDeadZone.Y)
+	{
+		const double Share = FMath::Clamp((RightPush - PadDeadZone.Y) / FMath::Max(0.05, 0.97 - PadDeadZone.Y), 0.0, 1.0);
+		const FVector2D Way = Right / RightPush * FMath::Pow(Share, static_cast<double>(PadCurve)) * Set.Pad * DeltaSeconds;
+		Hands.Look.X += Way.X * PadTurnSpeed.X;
+		Hands.Look.Y += Way.Y * PadTurnSpeed.Y * (Set.bPadFlip ? -1.0 : 1.0);
+		bPadTouched = true;
+	}
+
+	// A direction held in a menu counts once, then again and again after a moment.
+	if (Push != MenuPush)
+	{
+		MenuPush = Push;
+		MenuPushFor = 0.0;
+		MenuPushNext = 0.4;
+		Hands.MenuStep += Push.Y;
+		Hands.MenuTurn += Push.X;
+	}
+	else if (Push != FIntPoint::ZeroValue)
+	{
+		MenuPushFor += DeltaSeconds;
+		if (MenuPushFor >= MenuPushNext)
+		{
+			MenuPushNext += 0.13;
+			Hands.MenuStep += Push.Y;
+			Hands.MenuTurn += Push.X;
+		}
+	}
+
+	// Whichever was touched last is what the words on the screen name.
+	const bool bPad = bPadTouched ? true : (bKeysTouched ? false : Forest::UsingPad());
+	if (bPad != Forest::UsingPad())
+	{
+		Forest::SetUsingPad(bPad);
+		if (bInMenu)
+		{
+			ShowMenu();
+		}
+	}
+}
+
+void AForestWalker::Shudder(double Low, double High)
+{
+	ShudderLow = FMath::Max(ShudderLow, Low);
+	ShudderHigh = FMath::Max(ShudderHigh, High);
+}
+
+void AForestWalker::UpdateShudder(APlayerController* Player, float DeltaSeconds)
+{
+	// Jolts die away quickly: the heavy motors a little slower than the light ones.
+	ShudderLow *= FMath::Exp(-DeltaSeconds / 0.22);
+	ShudderHigh *= FMath::Exp(-DeltaSeconds / 0.14);
+
+	double Low = ShudderLow;
+	double High = ShudderHigh;
+	if (!bInRoom)
+	{
+		// The door is felt before it is seen: the same pull that bends the picture hums in the hands.
+		High += Warp * 0.22;
+		// Something is in the way and will not give.
+		Low += bHindered ? 0.1 : 0.0;
+		// The law has just changed itself: the door has begun to come.
+		const double Pull = Door.IsValid() ? static_cast<double>(Door->GetPull()) : 0.0;
+		if (Pull > 0.02 && LastPull <= 0.02)
+		{
+			Shudder(0.5, 0.2);
+		}
+		LastPull = Pull;
+		if (bBumped && !bShookAtBump)
+		{
+			Shudder(0.3, 0.08);
+		}
+		bShookAtBump = bBumped;
+	}
+	// Nothing while the device is being read or the menu is up, with the keys and mouse in the hands, or switched off.
+	const bool bQuiet = !Forest::UsingPad() || !Forest::Options().bShudder || Menu != EForestMenu::None || (Device && Device->IsReading());
+	ShudderLowNow = bQuiet ? 0.0 : FMath::Clamp(Low, 0.0, 1.0);
+	ShudderHighNow = bQuiet ? 0.0 : FMath::Clamp(High, 0.0, 1.0);
+
+	if (!Player)
+	{
+		return;
+	}
+	const auto Drive = [Player](uint64& Handle, double Value, bool bHeavy)
+	{
+		if (Value > 0.004)
+		{
+			Handle = Player->PlayDynamicForceFeedback(static_cast<float>(Value), -1.f, bHeavy, !bHeavy, bHeavy, !bHeavy,
+				Handle ? EDynamicForceFeedbackAction::Update : EDynamicForceFeedbackAction::Start, Handle);
+		}
+		else if (Handle)
+		{
+			Player->PlayDynamicForceFeedback(0.f, 0.f, bHeavy, !bHeavy, bHeavy, !bHeavy, EDynamicForceFeedbackAction::Stop, Handle);
+			Handle = 0;
+		}
+	};
+	Drive(ShudderLowHandle, ShudderLowNow, true);
+	Drive(ShudderHighHandle, ShudderHighNow, false);
+}
+
 void AForestWalker::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (APlayerController* Player = Cast<APlayerController>(GetController()))
+	{
+		ShudderLowNow = 0.0;
+		ShudderHighNow = 0.0;
+		for (uint64* Handle : { &ShudderLowHandle, &ShudderHighHandle })
+		{
+			if (*Handle)
+			{
+				Player->PlayDynamicForceFeedback(0.f, 0.f, true, true, true, true, EDynamicForceFeedbackAction::Stop, *Handle);
+				*Handle = 0;
+			}
+		}
+	}
 	if (UForestLink* Link = GetLink(this))
 	{
 		Link->OnSnapshot.RemoveAll(this);
@@ -218,8 +473,12 @@ void AForestWalker::EnterRoom(const FVector& Origin, const FVector2D& Start, dou
 	Heading = FMath::DegreesToRadians(YawDegrees);
 	bStuck = false;
 	bAtWall = false;
+	bHindered = false;
+	bBumped = false;
 	Trip = 0.0;
 	Wade = 0.0;
+	// Through the door.
+	Shudder(1.0, 0.6);
 	if (AController* MyController = GetController())
 	{
 		MyController->SetControlRotation(FRotator(0.0, YawDegrees, 0.0));
@@ -238,21 +497,15 @@ void AForestWalker::WalkRoom(APlayerController* Player, double DeltaSeconds)
 {
 	const double Yaw = Player ? FMath::DegreesToRadians(Player->GetControlRotation().Yaw) : Heading;
 	Heading = Yaw;
-	double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0);
-	double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0);
-	if (Player)
-	{
-		Forward += (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::Up)) ? 1.0 : 0.0;
-		Forward -= (Player->IsInputKeyDown(EKeys::S) || Player->IsInputKeyDown(EKeys::Down)) ? 1.0 : 0.0;
-		Right += Player->IsInputKeyDown(EKeys::D) ? 1.0 : 0.0;
-		Right -= Player->IsInputKeyDown(EKeys::A) ? 1.0 : 0.0;
-	}
+	const double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0) + Hands.Walk.X;
+	const double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0) + Hands.Walk.Y;
 	double Dx = FMath::Cos(Yaw) * Forward - FMath::Sin(Yaw) * Right;
 	double Dy = FMath::Sin(Yaw) * Forward + FMath::Cos(Yaw) * Right;
 	const double Length = FMath::Sqrt(Dx * Dx + Dy * Dy);
 	if (Length > UE_DOUBLE_SMALL_NUMBER)
 	{
-		const double Pace = RoomWalkSpeed / Forest::CellSize * DeltaSeconds / Length;
+		// (a stick pushed part of the way walks slower; the keys always ask for all of it)
+		const double Pace = RoomWalkSpeed / Forest::CellSize * DeltaSeconds / Length * FMath::Min(1.0, Length);
 		// Four walls, and nothing else in the way.
 		X = FMath::Clamp(X + Dx * Pace, -RoomHalf.X, RoomHalf.X);
 		Y = FMath::Clamp(Y + Dy * Pace, -RoomHalf.Y, RoomHalf.Y);
@@ -310,18 +563,14 @@ void AForestWalker::HandleSnapshot(const FForestSnapshot& Snapshot)
 
 bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds)
 {
-	const auto Pressed = [Player](const FKey& Key) { return Player && Player->WasInputKeyJustPressed(Key); };
-	const bool bConfirm = Pressed(EKeys::LeftMouseButton) || Pressed(EKeys::SpaceBar) || Pressed(EKeys::Enter);
-	// (Escape leaves a play-in-editor session, so Tab does the same thing.)
-	const bool bMenuKey = Pressed(EKeys::Tab) || Pressed(EKeys::Escape) || bAutoMenu;
+	const bool bConfirm = Hands.bConfirm;
+	const bool bMenuKey = Hands.bMenu || bAutoMenu;
 	bAutoMenu = false;
 
 	if (Menu != EForestMenu::None)
 	{
 		const int32 Count = FMath::Max(1, MenuNow.Num());
-		int32 Step = 0;
-		Step -= (Pressed(EKeys::W) || Pressed(EKeys::Up) || Pressed(EKeys::MouseScrollUp)) ? 1 : 0;
-		Step += (Pressed(EKeys::S) || Pressed(EKeys::Down) || Pressed(EKeys::MouseScrollDown)) ? 1 : 0;
+		int32 Step = Hands.MenuStep;
 		if (AutoPoint >= 0)
 		{
 			Step = FMath::Clamp(AutoPoint, 0, Count - 1) - MenuIndex;
@@ -335,10 +584,8 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 			AForestSound::Cue(this, EForestCue::MenuMove);
 		}
 		// Left and right change the value on the line the hand is on.
-		int32 Way = AutoNudge;
+		const int32 Way = AutoNudge + Hands.MenuTurn;
 		AutoNudge = 0;
-		Way -= (Pressed(EKeys::A) || Pressed(EKeys::Left)) ? 1 : 0;
-		Way += (Pressed(EKeys::D) || Pressed(EKeys::Right)) ? 1 : 0;
 		if (Way != 0)
 		{
 			TurnMenu(Way);
@@ -353,7 +600,7 @@ bool AForestWalker::Reading(APlayerController* Player, UForestLink* Link, float 
 		{
 			ChooseMenu();
 		}
-		else if (bMenuKey)
+		else if (bMenuKey || Hands.bBack)
 		{
 			BackMenu();
 		}
@@ -859,6 +1106,7 @@ void AForestWalker::FeelStones()
 					Trip = 1.0;
 					TripSide = FMath::RandBool() ? 1.0 : -1.0;
 					TripRest = TripRestSeconds;
+					Shudder(0.9, 0.55);
 					UE_LOG(LogForest, Log, TEXT("Tripped on a %.0f cm stone at (%.2f, %.2f)"), Stone.AcrossCm, Stone.X, Stone.Y);
 				}
 			}
@@ -876,14 +1124,10 @@ void AForestWalker::DriveDevice(float DeltaSeconds)
 	bool bRaise = bAutoRaise;
 	double Notches = AutoTune * DeltaSeconds;
 	// (While the menu is up, the wheel moves through it and the dial is left alone.)
-	if (const APlayerController* Player = Menu == EForestMenu::None ? Cast<APlayerController>(GetController()) : nullptr)
+	if (Menu == EForestMenu::None)
 	{
-		bRaise |= Player->IsInputKeyDown(EKeys::RightMouseButton);
-		// The dial: one notch per click of the wheel; Q and E turn it steadily.
-		Notches += Player->WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1.0 : 0.0;
-		Notches -= Player->WasInputKeyJustPressed(EKeys::MouseScrollDown) ? 1.0 : 0.0;
-		Notches += Player->IsInputKeyDown(EKeys::E) ? 8.0 * DeltaSeconds : 0.0;
-		Notches -= Player->IsInputKeyDown(EKeys::Q) ? 8.0 * DeltaSeconds : 0.0;
+		bRaise |= Hands.bRaise;
+		Notches += Hands.Notches;
 	}
 	Device->Drive(bRaise, Notches, DeltaSeconds);
 }
@@ -940,24 +1184,12 @@ void AForestWalker::Look(APlayerController* Player, float DeltaSeconds)
 	{
 		return;
 	}
-	float MouseX = 0.f;
-	float MouseY = 0.f;
-	Player->GetInputMouseDelta(MouseX, MouseY);
-
-	const float MouseSpeed = MouseSensitivity * Forest::Options().Mouse;
-	float Turn = MouseX * MouseSpeed + AutoTurn * DeltaSeconds;
-	if (Player->IsInputKeyDown(EKeys::Right))
-	{
-		Turn += KeyTurnSpeed * DeltaSeconds;
-	}
-	if (Player->IsInputKeyDown(EKeys::Left))
-	{
-		Turn -= KeyTurnSpeed * DeltaSeconds;
-	}
+	// (the mouse, the arrow keys and the pad's right stick, already in degrees: ReadHands)
+	const double Turn = Hands.Look.X + AutoTurn * DeltaSeconds;
 
 	FRotator View = Player->GetControlRotation();
 	View.Yaw = FRotator::NormalizeAxis(View.Yaw + Turn);
-	View.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + MouseY * MouseSpeed, -80.0, 80.0);
+	View.Pitch = FMath::Clamp(FRotator::NormalizeAxis(View.Pitch) + Hands.Look.Y, -80.0, 80.0);
 	View.Roll = 0.0;
 	Player->SetControlRotation(View);
 }
@@ -1004,15 +1236,8 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 	const double Yaw = Player ? FMath::DegreesToRadians(Player->GetControlRotation().Yaw) : Heading;
 	Heading = Yaw;
 
-	double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0);
-	double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0);
-	if (Player)
-	{
-		Forward += (Player->IsInputKeyDown(EKeys::W) || Player->IsInputKeyDown(EKeys::Up)) ? 1.0 : 0.0;
-		Forward -= (Player->IsInputKeyDown(EKeys::S) || Player->IsInputKeyDown(EKeys::Down)) ? 1.0 : 0.0;
-		Right += Player->IsInputKeyDown(EKeys::D) ? 1.0 : 0.0;
-		Right -= Player->IsInputKeyDown(EKeys::A) ? 1.0 : 0.0;
-	}
+	const double Forward = FMath::Clamp(AutoWalk.X, -1.0, 1.0) + Hands.Walk.X;
+	const double Right = FMath::Clamp(AutoWalk.Y, -1.0, 1.0) + Hands.Walk.Y;
 
 	double Dx = FMath::Cos(Yaw) * Forward - FMath::Sin(Yaw) * Right;
 	double Dy = FMath::Sin(Yaw) * Forward + FMath::Cos(Yaw) * Right;
@@ -1026,7 +1251,9 @@ void AForestWalker::Walk(APlayerController* Player, UForestLink& Link, double De
 		FindTrees();
 		Dx /= Length;
 		Dy /= Length;
-		const double Pace = Forest::WalkSpeed * PaceNow();
+		// The keys ask for the whole pace; a stick pushed part of the way asks for part of it (never less than
+		// PadSlowest: see there).
+		const double Pace = Forest::WalkSpeed * PaceNow() * FMath::Min(1.0, Length);
 		const double NextX = X + Dx * Pace * DeltaSeconds;
 		const double NextY = Y + Dy * Pace * DeltaSeconds;
 		bool bMoved = false;
@@ -1100,6 +1327,9 @@ void AForestWalker::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UForestLink* Link = GetLink(this);
+	// What the hands ask for, from the keys, the mouse or a pad; and what the pad says back to them.
+	ReadHands(Cast<APlayerController>(GetController()), DeltaSeconds);
+	UpdateShudder(Cast<APlayerController>(GetController()), DeltaSeconds);
 	// Something on the device is to be read first: the feet wait for it.
 	const bool bReading = Reading(Cast<APlayerController>(GetController()), Link, DeltaSeconds);
 	if (bInRoom)
@@ -1111,8 +1341,8 @@ void AForestWalker::Tick(float DeltaSeconds)
 		{
 			WalkRoom(RoomPlayer, FMath::Min(0.1, static_cast<double>(DeltaSeconds)));
 		}
-		// The walk is over and the server ignores poses. R still asks for a new forest.
-		if (Link && Link->IsPlayer() && Link->IsLive() && RoomPlayer && RoomPlayer->WasInputKeyJustPressed(EKeys::R))
+		// The walk is over and the server ignores poses. R (Y on a pad) still asks for a new forest.
+		if (Link && Link->IsPlayer() && Link->IsLive() && Hands.bAgain)
 		{
 			Link->SendReset();
 		}
@@ -1138,7 +1368,7 @@ void AForestWalker::Tick(float DeltaSeconds)
 		bStuck = false;
 		bAtWall = false;
 		Look(Player, DeltaSeconds);
-		if (bWalking && Player && Player->WasInputKeyJustPressed(EKeys::R))
+		if (bWalking && Hands.bAgain)
 		{
 			Link->SendReset();
 		}

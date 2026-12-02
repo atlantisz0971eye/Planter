@@ -34,6 +34,8 @@ enum class EForestMenu : uint8
 	Picture,
 	Lens,
 	Sound,
+	/** The mouse and the game pad. */
+	Controls,
 	/** The language model Yasmine speaks through: the player's own service, model and key. */
 	Voice,
 	Services,
@@ -46,6 +48,29 @@ struct FForestMenuLine
 	FString Text;
 	TFunction<void()> Choose;
 	TFunction<void(int32)> Turn;
+};
+
+/**
+ * What the hands are asking for this frame, whichever of the keys, the mouse and a game pad it came from. Read once a
+ * frame (AForestWalker::ReadHands); everything else asks this, and nothing else asks the keys.
+ */
+struct FForestHands
+{
+	/** X ahead, Y to the right; at most 1 long. A stick pushed part of the way asks for part of the pace. */
+	FVector2D Walk = FVector2D::ZeroVector;
+	/** Degrees to turn this frame: X to the right, Y upward. */
+	FVector2D Look = FVector2D::ZeroVector;
+	/** The device held up; notches the dial is turned by. */
+	bool bRaise = false;
+	double Notches = 0.0;
+	/** Pressed this frame: choose / turn the page; back one page; the menu; another forest. */
+	bool bConfirm = false;
+	bool bBack = false;
+	bool bMenu = false;
+	bool bAgain = false;
+	/** In a menu: lines to move down by, and steps to turn the value on the line by. */
+	int32 MenuStep = 0;
+	int32 MenuTurn = 0;
 };
 
 UCLASS()
@@ -371,6 +396,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float KeyTurnSpeed = 110.f;
 
+	// ---------- a game pad ----------
+	// Left stick walks, right stick looks, the left trigger raises the device (it is on the left wrist), the bumpers
+	// turn its dial (the D-pad one notch at a time). A chooses and turns the page, B goes back, the menu button is
+	// the menu, Y asks for another forest when a walk is over. In a menu the D-pad or the left stick moves.
+
+	/** Degrees a second at the right stick's full push: X turning, Y looking up and down. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pad")
+	FVector2D PadTurnSpeed = FVector2D(190.0, 110.0);
+
+	/** Above 1, the stick is gentle near the middle and quick only near its edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pad", meta = (ClampMin = 1, ClampMax = 4))
+	float PadCurve = 1.8f;
+
+	/** How far a stick must be pushed before it counts: X the left one, Y the right one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pad")
+	FVector2D PadDeadZone = FVector2D(0.22, 0.18);
+
+	/**
+	 * The share of the full pace a barely pushed left stick gives. Never a crawl: the server reads less than half a
+	 * cell in a second as standing still, and stillness closes the fog (3 cells a second x 0.45 is well clear of it,
+	 * also through a stumble and through water).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Pad", meta = (ClampMin = 0.3, ClampMax = 1))
+	float PadSlowest = 0.45f;
+
+	/** Testing aid: the two sticks as if pushed (each -1..1; X right, Y up). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	FVector2D AutoStick = FVector2D::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest|Debug")
+	FVector2D AutoStickLook = FVector2D::ZeroVector;
+
+	/** What the pad's motors are being asked for right now: X the heavy pair, Y the light pair, each 0..1. */
+	UFUNCTION(BlueprintPure, Category = "Forest")
+	FVector2D GetShudder() const { return FVector2D(ShudderLowNow, ShudderHighNow); }
+
 	/** Seconds between poses. The server expects 10-20 Hz, also while standing still. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Forest")
 	float PoseInterval = 0.066f;
@@ -437,6 +498,27 @@ private:
 	void UpdateBody(double BodyYaw, float DeltaSeconds);
 	void FeelTrees(double DeltaSeconds);
 	bool Reading(APlayerController* Player, UForestLink* Link, float DeltaSeconds);
+	/** Fills Hands from the keys, the mouse and the pad, and notes which of them was touched last. */
+	void ReadHands(APlayerController* Player, float DeltaSeconds);
+	/** A jolt in the pad: the heavy motors and the light ones, 0..1. It dies away by itself. */
+	void Shudder(double Low, double High);
+	void UpdateShudder(APlayerController* Player, float DeltaSeconds);
+	/** A page of Yasmine's with the keys it names put in: the pad's, when that is what is in the hands. */
+	FString Told(const FString& Page) const;
+
+	FForestHands Hands;
+	/** Which way the D-pad or the left stick is held in a menu, for how long, and when it next counts again. */
+	FIntPoint MenuPush = FIntPoint::ZeroValue;
+	double MenuPushFor = 0.0;
+	double MenuPushNext = 0.0;
+	double ShudderLow = 0.0;
+	double ShudderHigh = 0.0;
+	double ShudderLowNow = 0.0;
+	double ShudderHighNow = 0.0;
+	uint64 ShudderLowHandle = 0;
+	uint64 ShudderHighHandle = 0;
+	double LastPull = 0.0;
+	bool bShookAtBump = false;
 	// The menu (ForestWalkerMenu.cpp).
 	void OpenMenu(EForestMenu Which);
 	void ShowMenu();
