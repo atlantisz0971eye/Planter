@@ -277,7 +277,9 @@ void AForestWalker::ReadHands(APlayerController* Player, float DeltaSeconds)
 		if (const UPlayerInput* Keys = Player->PlayerInput)
 		{
 			Left += FVector2D(Keys->GetRawKeyValue(EKeys::Gamepad_LeftX), Keys->GetRawKeyValue(EKeys::Gamepad_LeftY));
-			Right += FVector2D(Keys->GetRawKeyValue(EKeys::Gamepad_RightX), Keys->GetRawKeyValue(EKeys::Gamepad_RightY));
+			// (the right stick's Y arrives the other way up from the left one's: pushed away from the player it is
+			// negative. Found by the first person to hold the pad: up looked down.)
+			Right += FVector2D(Keys->GetRawKeyValue(EKeys::Gamepad_RightX), -Keys->GetRawKeyValue(EKeys::Gamepad_RightY));
 		}
 		const bool bTrigger = Player->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > 0.3f;
 		Hands.bRaise |= bTrigger;
